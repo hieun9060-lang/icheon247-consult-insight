@@ -1,0 +1,48 @@
+// 상담일지 컬럼 정의. pii=true 인 필드는 저장하지 않는다(식별키 HMAC 생성·본문 마스킹에만 메모리에서 사용).
+export type FieldKey =
+  | 'ignore'
+  | 'student_name' | 'parent_name' | 'student_phone' | 'parent_phone' | 'birth' | 'school'
+  | 'customer_id'
+  | 'track' | 'gender' | 'school_type' | 'grade'
+  | 'channel' | 'first_inquiry_date'
+  | 'first_counselor' | 'inquiry_summary' | 'consumer_question' | 'counselor_guidance'
+  | 'assignee' | 'status_date' | 'status' | 'history' | 'latest_note';
+
+export interface FieldDef { key: FieldKey; label: string; pii: boolean; hint: string }
+
+export const FIELDS: FieldDef[] = [
+  { key: 'ignore', label: '사용 안 함(삭제)', pii: false, hint: '저장하지 않음' },
+  { key: 'student_name', label: '학생 이름', pii: true, hint: '저장 안 함 · 본문 마스킹에만 사용' },
+  { key: 'parent_name', label: '학부모 이름', pii: true, hint: '저장 안 함 · 본문 마스킹에만 사용' },
+  { key: 'student_phone', label: '학생 연락처', pii: true, hint: '저장 안 함 · 중복 고객 판별용 해시만 저장' },
+  { key: 'parent_phone', label: '학부모 연락처', pii: true, hint: '저장 안 함 · 중복 고객 판별용 해시만 저장' },
+  { key: 'birth', label: '생년월일', pii: true, hint: '저장 안 함' },
+  { key: 'school', label: '학교명', pii: true, hint: '저장 안 함' },
+  { key: 'customer_id', label: '고객번호(내부)', pii: false, hint: '해시로 변환해 중복 판별' },
+  { key: 'track', label: '계열', pii: false, hint: '문과/이과/예체능' },
+  { key: 'gender', label: '성별', pii: false, hint: '남/여 (숙소 분석용)' },
+  { key: 'school_type', label: '학력 구분', pii: false, hint: '재학/졸업/검정고시/N수' },
+  { key: 'grade', label: '학년/수능 응시 횟수', pii: false, hint: '' },
+  { key: 'channel', label: '접수 경로', pii: false, hint: '전화/홈페이지/블로그/지인 등' },
+  { key: 'first_inquiry_date', label: '최초 문의일', pii: false, hint: '없으면 이력의 가장 이른 날짜로 추정' },
+  { key: 'first_counselor', label: '최초 상담원', pii: false, hint: '내부 직원' },
+  { key: 'inquiry_summary', label: '상담 내용(혼합)', pii: false, hint: '질문/안내를 자동 분리' },
+  { key: 'consumer_question', label: '소비자 질문(별도 칸)', pii: false, hint: '' },
+  { key: 'counselor_guidance', label: '상담원 안내(별도 칸)', pii: false, hint: '' },
+  { key: 'assignee', label: '담당자', pii: false, hint: '내부 직원' },
+  { key: 'status_date', label: '상태 일자', pii: false, hint: 'MM/DD 가능' },
+  { key: 'status', label: '상태', pii: false, hint: '등록/환불/방문/접수/보류/부재/연락금지' },
+  { key: 'history', label: '후속 상담 이력', pii: false, hint: '"12/5 상담원) 내용" 여러 줄' },
+  { key: 'latest_note', label: '최근 메모', pii: false, hint: '"12/23 상담원) 내용"' },
+];
+
+export const PII_FIELDS = new Set(FIELDS.filter(f => f.pii).map(f => f.key));
+export const fieldLabel = (k: FieldKey) => FIELDS.find(f => f.key === k)?.label ?? k;
+
+// 붙여주신 상담일지(헤더 없음, 21열) 기본 프리셋. 확인되지 않은 열은 '사용 안 함'으로 두어 저장되지 않게 한다.
+export const PRESET_ICHEON_21: FieldKey[] = [
+  'student_name', 'ignore', 'ignore', 'track', 'gender', 'school_type', 'birth',
+  'student_phone', 'parent_name', 'parent_phone', 'ignore', 'ignore', 'channel',
+  'first_counselor', 'inquiry_summary', 'assignee', 'ignore', 'status_date', 'status',
+  'history', 'latest_note',
+];

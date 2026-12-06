@@ -1,0 +1,10 @@
+node_modules
+.next
+data/
+*.db
+*.db-*
+.env
+.env.local
+# 실제 상담 원본은 저장소에 절대 넣지 않음
+uploads/
+real-data/

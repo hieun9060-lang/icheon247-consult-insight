@@ -1,0 +1,35 @@
+import { pageUser } from '../../../lib/server/page';
+import { UploadWizard } from '../../../components/UploadWizard';
+import { todayKST } from '../../../lib/engine/dates';
+import { db } from '../../../lib/server/db';
+import { can } from '../../../lib/server/auth';
+import { deleteUpload } from '../../../lib/server/store';
+import { revalidatePath } from 'next/cache';
+import { requireUser } from '../../../lib/server/auth';
+
+async function del(fd: FormData) {
+  'use server';
+  const u = await requireUser('delete_data');
+  if (String(fd.get('confirm')) !== '삭제') return;
+  await deleteUpload(u.teamId, Number(fd.get('id')), u.id);
+  revalidatePath('/upload');
+}
+export default async function Upload() {
+  const u = await pageUser('upload');
+  const ups = await (await db()).all(`SELECT up.id, up.source, up.row_count, up.ref_date, up.created_at, us.name, up.report_json FROM uploads up LEFT JOIN users us ON us.id = up.user_id WHERE up.team_id = ? ORDER BY up.id DESC LIMIT 50`, u.teamId) as Record<string, string>[];
+  return (
+    <>
+      <h1>상담 자료 업로드</h1>
+      <p className="sub">같은 고객이 다시 올라오면 연락처 해시로 묶어 누적 반영(upsert)합니다. 이미 있는 상담 기록은 다시 쌓이지 않습니다.</p>
+      <UploadWizard today={todayKST()} />
+      <div className="card section"><h2>업로드 이력</h2>
+        <table className="t"><thead><tr><th>#</th><th>일시(UTC)</th><th>올린 사람</th><th>형식</th><th className="n">행</th><th>기준일</th><th>결과</th><th></th></tr></thead>
+          <tbody>{ups.map(x => { const r = x.report_json ? JSON.parse(x.report_json) : null; return (
+            <tr key={x.id}><td>{x.id}</td><td>{x.created_at}</td><td>{x.name}</td><td>{x.source}</td><td className="n">{x.row_count}</td><td>{x.ref_date}</td>
+              <td>{r ? `신규 ${r.customersNew} · 갱신 ${r.customersUpdated} · 기록 +${r.activitiesInserted}` : ''} {r && (r.verification.ok ? <span className="tag good">검증 통과</span> : <span className="tag bad">검증 불일치</span>)}</td>
+              <td>{can(u.role, 'delete_data') && <form action={del} className="row"><input type="hidden" name="id" value={x.id} /><input name="confirm" placeholder="‘삭제’ 입력" size={7} /><button className="btn danger">이 업로드 삭제</button></form>}</td></tr>); })}</tbody></table>
+        <p className="note">업로드를 삭제하면 그 업로드로 생긴 상담 기록이 지워지고, 기록이 남지 않은 고객도 삭제됩니다(연락 금지 고객은 보호 목록으로 유지).</p>
+      </div>
+    </>
+  );
+}

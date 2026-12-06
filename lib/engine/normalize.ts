@@ -1,0 +1,160 @@
+import { FieldKey } from './fields';
+import { maskText, normPhone, hmac } from './pii';
+import { parseDate, inferYear, dayDiff } from './dates';
+import { segment, Segment } from './text';
+
+export type ActType = 'inquiry' | 'note' | 'no_answer' | 'visit_booked' | 'visited' | 'applied' | 'registered' | 'refunded' | 'hold' | 'dnc' | 'other';
+
+export const STATUS_MAP: [RegExp, ActType][] = [
+  [/(연락\s?금지|재컨택\s?금지|재연락\s?금지|수신\s?거부|연락\s?원치)/, 'dnc'],
+  [/환불/, 'refunded'],
+  [/등록/, 'registered'],
+  [/접수/, 'applied'],
+  [/방문\s?(예약|약속)|예약/, 'visit_booked'],
+  [/방문/, 'visited'],
+  [/보류|고민|대기/, 'hold'],
+  [/부재/, 'no_answer'],
+];
+export const ACT_LABEL: Record<ActType, string> = {
+  inquiry: '최초 문의', note: '상담', no_answer: '부재', visit_booked: '방문 예약', visited: '방문 완료', applied: '접수',
+  registered: '등록', refunded: '환불', hold: '보류', dnc: '연락 금지', other: '기타',
+};
+export function statusType(raw: string): ActType {
+  if (/^(상담\s?중|진행\s?중|신규)$/.test(raw.trim())) return 'note';
+  for (const [re, t] of STATUS_MAP) if (re.test(raw)) return t;
+  return raw ? 'other' : 'note';
+}
+/** 이력 문장에서 사건 유형 추출 (여러 개 가능) */
+export function eventTypesIn(text: string): ActType[] {
+  const t: ActType[] = [];
+  if (/(부재|미응답|안\s?받)/.test(text) && text.length < 30) t.push('no_answer');
+  if (/방문\s?(상담)?\s?예약|방문\s?약속|투어\s?예약/.test(text)) t.push('visit_booked');
+  else if (/(방문\s?(완료|함|하심|상담\s?진행)|내방)/.test(text)) t.push('visited');
+  if (/(접수\s?(완료|함|하심)|원서\s?접수)/.test(text)) t.push('applied');
+  if (/(등록\s?(완료|함|하심|확정)|결제\s?완료)/.test(text)) t.push('registered');
+  if (/환불/.test(text)) t.push('refunded');
+  if (/(연락\s?(하지\s?말|원치\s?않|금지)|수신\s?거부|재연락\s?거부)/.test(text)) t.push('dnc');
+  return t;
+}
+
+export interface NormActivity {
+  date: string | null; dateInferred: boolean; future: boolean; staff: string; type: ActType; source: 'summary' | 'history' | 'latest' | 'status';
+  text: string; segments: Segment[]; hash: string;
+}
+export interface NormRecord {
+  rowIndex: number;
+  identKeys: string[];           // HMAC(연락처/고객번호)
+  track: string; gender: string; schoolType: string; grade: string; channel: string;
+  firstCounselor: string; assignee: string;
+  statusRaw: string; statusType: ActType; statusDate: string | null;
+  firstInquiryDate: string | null; firstInquiryEstimated: boolean;
+  activities: NormActivity[];
+  masked: number; warnings: string[];
+}
+
+const ENTRY_RE = /(?:^|\n)\s*(\d{1,2})\s*\/\s*(\d{1,2})\s*([가-힣]{2,4})?\s*\)\s*/g;
+
+/** "11/29 안소나) 부재\n12/5 강희은)…" → 항목 배열. 항목 순서가 연말→연초로 넘어가면 연도 증가 */
+export function splitEntries(cell: string, ref: string): { date: string | null; inferred: boolean; future: boolean; staff: string; text: string }[] {
+  if (!cell) return [];
+  const marks: { idx: number; end: number; m: number; d: number; staff: string }[] = [];
+  let mm: RegExpExecArray | null;
+  ENTRY_RE.lastIndex = 0;
+  while ((mm = ENTRY_RE.exec(cell))) marks.push({ idx: mm.index, end: ENTRY_RE.lastIndex, m: +mm[1], d: +mm[2], staff: mm[3] ?? '' });
+  if (!marks.length) return [{ date: null, inferred: false, future: false, staff: '', text: cell.trim() }];
+  const out = [];
+  let prev = null as string | null;
+  for (let i = 0; i < marks.length; i++) {
+    const k = marks[i];
+    const text = cell.slice(k.end, i + 1 < marks.length ? marks[i + 1].idx : undefined).trim();
+    let r = inferYear(k.m, k.d, ref);
+    if (r && prev && dayDiff(r.date, prev) < -60) { // 연도 넘어감 보정
+      const y: number = +prev.slice(0, 4) + 1;
+      const date: string = `${y}-${String(k.m).padStart(2, '0')}-${String(k.d).padStart(2, '0')}`;
+      r = { date, future: dayDiff(date, ref) > 0 };
+    }
+    if (r) prev = r.date;
+    out.push({ date: r?.date ?? null, inferred: true, future: r?.future ?? false, staff: k.staff, text });
+  }
+  return out;
+}
+
+export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: number, opts: { secret: string; ref: string }): NormRecord | null {
+  const get = (k: FieldKey) => { const i = mapping.indexOf(k); return i >= 0 ? (row[i] ?? '').trim() : ''; };
+  const getAll = (k: FieldKey) => mapping.map((m, i) => (m === k ? (row[i] ?? '').trim() : '')).filter(Boolean);
+  const names = [...getAll('student_name'), ...getAll('parent_name')].filter(n => n.length >= 2);
+  const warnings: string[] = [];
+  let masked = 0;
+  const mask = (t: string) => { const r = maskText(t, names); masked += r.count; return r.text; };
+
+  const identKeys = [
+    ...[...getAll('student_phone'), ...getAll('parent_phone')].map(normPhone).filter(Boolean).map(p => hmac(opts.secret, 'tel:' + p)),
+    ...getAll('customer_id').map(c => hmac(opts.secret, 'id:' + c.trim())),
+  ];
+  if (!identKeys.length) {
+    if (!names.length) return null;
+    warnings.push('연락처·고객번호가 없어 중복 판별이 약합니다(이름 해시 사용)');
+    identKeys.push(hmac(opts.secret, 'name:' + names.join('|') + '|' + get('birth')));
+  }
+
+  const activities: NormActivity[] = [];
+  const addAct = (a: Omit<NormActivity, 'hash' | 'segments'>) => {
+    const segs: Segment[] = a.source === 'status' ? [{ text: a.text, role: 'event' }] : segment(a.text);
+    const hash = hmac(opts.secret, ['act', a.date, a.staff, a.source === 'status' ? a.type : '', a.text.replace(/\s/g, '')].join('|'));
+    if (activities.some(x => x.hash === hash)) return;
+    activities.push({ ...a, segments: segs, hash });
+  };
+
+  const summary = [get('inquiry_summary'), get('consumer_question'), get('counselor_guidance')];
+  for (const e of splitEntries(get('history'), opts.ref)) {
+    const text = mask(e.text);
+    const types = eventTypesIn(text);
+    addAct({ date: e.date, dateInferred: e.inferred, future: e.future, staff: e.staff, type: types[0] ?? 'note', source: 'history', text });
+  }
+  for (const e of splitEntries(get('latest_note'), opts.ref)) {
+    const text = mask(e.text);
+    const types = eventTypesIn(text);
+    addAct({ date: e.date, dateInferred: e.inferred, future: e.future, staff: e.staff, type: types[0] ?? 'note', source: 'latest', text });
+  }
+
+  const fiRaw = get('first_inquiry_date');
+  const fi = fiRaw ? parseDate(fiRaw, opts.ref) : null;
+  const dated = activities.map(a => a.date).filter((d): d is string => !!d).sort();
+  const firstInquiryDate = fi?.date ?? dated[0] ?? null;
+  const firstInquiryEstimated = !fi;
+  if (!firstInquiryDate) warnings.push('최초 문의일을 알 수 없음(불명)');
+
+  // 최초 상담 내용 = 최초 문의 활동
+  const qText = summary[1] ? mask(summary[1]) : '';
+  const gText = summary[2] ? mask(summary[2]) : '';
+  const sText = summary[0] ? mask(summary[0]) : '';
+  if (sText || qText || gText) {
+    const segs: Segment[] = [
+      ...segment(sText).map(s => (s.role === 'note' ? { ...s, role: 'question' as const } : s)), // 접수 메모의 명사형 항목은 고객 관심 주제로 간주
+      ...segment(qText).map(s => ({ ...s, role: 'question' as const })),
+      ...segment(gText).map(s => ({ ...s, role: 'guidance' as const })),
+    ];
+    const text = [sText, qText, gText].filter(Boolean).join(' / ');
+    const hash = hmac(opts.secret, ['act', firstInquiryDate, 'summary', text.replace(/\s/g, '')].join('|'));
+    if (!activities.some(a => a.hash === hash)) activities.unshift({ date: firstInquiryDate, dateInferred: firstInquiryEstimated, future: false, staff: get('first_counselor'), type: 'inquiry', source: 'summary', text, segments: segs, hash });
+  }
+
+  const statusRaw = get('status');
+  const st = statusType(statusRaw);
+  const sd = get('status_date') ? parseDate(get('status_date'), opts.ref) : null;
+  if (statusRaw && st !== 'note' && st !== 'other') {
+    addAct({ date: sd?.date ?? null, dateInferred: sd?.inferred ?? false, future: sd?.future ?? false, staff: get('assignee'), type: st, source: 'status', text: `상태: ${statusRaw}` });
+    if (!sd) warnings.push('상태 일자 불명');
+  }
+  for (const a of activities) if (a.future) warnings.push(`기준일 이후 날짜 ${a.date} (연도 확인 필요)`);
+  if (st === 'other') warnings.push(`알 수 없는 상태값 "${statusRaw}"`);
+
+  return {
+    rowIndex, identKeys,
+    track: get('track'), gender: get('gender'), schoolType: get('school_type'), grade: get('grade'),
+    channel: get('channel').replace(/^[·\-]$/, ''),
+    firstCounselor: get('first_counselor'), assignee: get('assignee'),
+    statusRaw, statusType: st, statusDate: sd?.date ?? null,
+    firstInquiryDate, firstInquiryEstimated, activities, masked, warnings,
+  };
+}

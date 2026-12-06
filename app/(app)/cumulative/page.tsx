@@ -1,0 +1,42 @@
+import { pageUser } from '../../../lib/server/page';
+import { loadCtx } from '../../../lib/server/store';
+import { cumulative, MIN_N } from '../../../lib/engine/analyze';
+import { BarList } from '../../../components/Charts';
+import { Kpi, RateCell } from '../../../components/Ui';
+
+type B = ReturnType<typeof cumulative>['byChannel'];
+function Breakdown({ title, rows }: { title: string; rows: B }) {
+  return (
+    <div className="card"><h2>{title}</h2>
+      <table className="t"><thead><tr><th>구분</th><th className="n">고객</th><th className="n">방문예약</th><th className="n">방문</th><th className="n">접수</th><th className="n">등록</th><th className="n">환불</th><th>등록률</th></tr></thead>
+        <tbody>{rows.map(r => <tr key={r.key}><td>{r.key === '불명' ? <span className="tag">불명</span> : r.key}</td><td className="n">{r.customers}</td><td className="n">{r.visitBooked}</td><td className="n">{r.visited}</td><td className="n">{r.applied}</td><td className="n">{r.registered}</td><td className="n">{r.refunded}</td><td><RateCell r={r.regRate} /></td></tr>)}</tbody>
+      </table>
+    </div>
+  );
+}
+export default async function Cumulative() {
+  const u = await pageUser();
+  const c = cumulative(await loadCtx(u.teamId));
+  return (
+    <>
+      <h1>누적 현황</h1>
+      <p className="sub">업로드된 모든 상담 기록 기준 · {c.range.from ?? '불명'} ~ {c.range.to ?? '불명'} · 날짜 불명 기록 {c.range.undated}건 · 주차별 수치와 섞지 않음</p>
+      <div className="grid g5">
+        <Kpi label="누적 문의 고객" value={c.customers} />
+        <Kpi label="누적 상담 기록" value={c.activities} />
+        <Kpi label="등록 고객" value={c.funnel[4].n} />
+        <Kpi label="환불 고객" value={c.refunded} />
+        <Kpi label="연락 금지(보호)" value={c.dnc} />
+      </div>
+      <div className="grid g2 section">
+        <div className="card"><h2>단계별 고객 수 (한 번이라도 도달)</h2><BarList items={c.funnel.map(f => ({ label: f.label, value: f.n }))} />
+          <p className="note">등록 대비 환불률 <RateCell r={c.refundRate} /></p></div>
+        <div className="card"><h2>현재 상태(원본 표기)</h2><BarList items={c.status.slice(0, 10).map(s => ({ label: s.key, value: s.n }))} /></div>
+      </div>
+      <div className="alert section">데이터 품질: 접수 경로 불명 {c.unknownChannel}명 · 최초 문의일 없음 {c.unknownFirstInquiry}명 · 최초 문의일 추정 {c.estimatedFirstInquiry}명. 비율은 표본 {MIN_N}명 미만이면 ‘표본 부족’으로 표시합니다.</div>
+      <div className="grid section"><Breakdown title="접수 경로별" rows={c.byChannel} /></div>
+      <div className="grid g2 section"><Breakdown title="계열별" rows={c.byTrack} /><Breakdown title="학력 구분별" rows={c.bySchoolType} /></div>
+      <div className="grid section"><Breakdown title="성별(숙소 수요 참고)" rows={c.byGender} /></div>
+    </>
+  );
+}

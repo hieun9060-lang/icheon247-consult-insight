@@ -1,0 +1,84 @@
+import { pageUser } from '../../../lib/server/page';
+import { requireUser, createUser, ROLE_LABEL, Role, hashPassword } from '../../../lib/server/auth';
+import { db, audit } from '../../../lib/server/db';
+import { purgeExpired, deleteAllTeamData } from '../../../lib/server/store';
+import { externalAiStatus } from '../../../lib/server/ai';
+import { DEFAULT_COMPETITORS } from '../../../lib/engine/lexicon';
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+import { randomBytes } from 'node:crypto';
+
+const back = (m: string, ok = false) => redirect(`/settings?${ok ? 'ok' : 'e'}=${encodeURIComponent(m)}`);
+async function addMember(fd: FormData) {
+  'use server'; const u = await requireUser('manage_team');
+  const role = String(fd.get('role')) as Role; if (!(role in ROLE_LABEL)) return;
+  const temp = randomBytes(6).toString('base64url') + '7a';
+  try { createUser(u.teamId, String(fd.get('email')), String(fd.get('name')).slice(0, 40), role, temp, true); } catch (e) { back((e as Error).message); }
+  audit(u.teamId, u.id, 'member_add', { email: String(fd.get('email')), role });
+  back(`임시 비밀번호: ${temp} — 본인에게 직접 전달하세요(첫 로그인 시 변경). 이 화면을 벗어나면 다시 볼 수 없습니다.`, true);
+}
+async function updateMember(fd: FormData) {
+  'use server'; const u = await requireUser('manage_team');
+  const id = Number(fd.get('id')); if (id === u.id) back('본인 계정은 여기서 바꿀 수 없습니다');
+  const op = String(fd.get('op'));
+  if (op === 'role') { const r = String(fd.get('role')); if (r in ROLE_LABEL) await (await db()).run('UPDATE users SET role = ? WHERE id = ? AND team_id = ?', r, id, u.teamId); }
+  if (op === 'toggle') { await (await db()).run('UPDATE users SET active = 1 - active WHERE id = ? AND team_id = ?', id, u.teamId); await (await db()).run('DELETE FROM sessions WHERE user_id = ?', id); }
+  if (op === 'reset') { const temp = randomBytes(6).toString('base64url') + '7a'; await (await db()).run('UPDATE users SET pw_hash = ?, must_change_pw = 1 WHERE id = ? AND team_id = ?', hashPassword(temp), id, u.teamId); await (await db()).run('DELETE FROM sessions WHERE user_id = ?', id); audit(u.teamId, u.id, 'member_reset', { id }); back(`임시 비밀번호: ${temp}`, true); }
+  audit(u.teamId, u.id, 'member_update', { id, op }); revalidatePath('/settings');
+}
+async function saveTeam(fd: FormData) {
+  'use server'; const u = await requireUser('manage_team');
+  const days = Math.max(30, Math.min(3650, Number(fd.get('retention')) || 730));
+  const comps = String(fd.get('competitors') ?? '').split(/[,\n]/).map(s => s.trim()).filter(Boolean).slice(0, 60);
+  const ai = fd.get('ai') === 'on' ? 1 : 0;
+  await (await db()).run('UPDATE teams SET retention_days = ?, competitors_json = ?, allow_external_ai = ? WHERE id = ?', days, JSON.stringify(comps), ai, u.teamId);
+  audit(u.teamId, u.id, 'team_settings', { days, ai, comps: comps.length }); back('저장했습니다', true);
+}
+async function purge() {
+  'use server'; const u = await requireUser('delete_data');
+  const r = await purgeExpired(u.teamId, undefined, u.id); back(`보존기간(${r.cutoff} 이전) 경과: 고객 ${r.customersDeleted}명 삭제, 연락 금지 ${r.dncKeptScrubbed}명은 보호 표시만 유지`, true);
+}
+async function wipe(fd: FormData) {
+  'use server'; const u = await requireUser('delete_data');
+  if (String(fd.get('confirm')) !== '전체 삭제') back('확인 문구가 다릅니다');
+  await deleteAllTeamData(u.teamId, u.id); back('팀의 상담 데이터를 모두 삭제했습니다', true);
+}
+
+export default async function Settings({ searchParams }: { searchParams: Promise<{ e?: string; ok?: string }> }) {
+  const u = await pageUser('manage_team');
+  const { e, ok } = await searchParams;
+  const users = await (await db()).all('SELECT id, email, name, role, active, created_at FROM users WHERE team_id = ? ORDER BY id', u.teamId) as Record<string, string | number>[];
+  const t = await (await db()).get('SELECT * FROM teams WHERE id = ?', u.teamId) as Record<string, string | number | null>;
+  const ai = await externalAiStatus(u.teamId);
+  const comps: string[] = t.competitors_json ? JSON.parse(String(t.competitors_json)) : DEFAULT_COMPETITORS;
+  return (
+    <>
+      <h1>설정 · 권한 · 삭제 정책</h1>
+      {e && <p className="alert err">{e}</p>}{ok && <p className="alert ok">{ok}</p>}
+      <div className="card section"><h2>팀원과 권한</h2>
+        <table className="t"><thead><tr><th>이름</th><th>이메일</th><th>역할</th><th>상태</th><th></th></tr></thead>
+          <tbody>{users.map(m => <tr key={m.id}><td>{m.name}</td><td>{m.email}</td>
+            <td><form action={updateMember} className="row"><input type="hidden" name="id" value={m.id} /><input type="hidden" name="op" value="role" />
+              <select name="role" defaultValue={String(m.role)} disabled={m.id === u.id}>{Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>{m.id !== u.id && <button className="btn">변경</button>}</form></td>
+            <td>{m.active ? '사용' : <span className="tag bad">중지</span>}</td>
+            <td>{m.id !== u.id && <div className="row">
+              <form action={updateMember}><input type="hidden" name="id" value={m.id} /><input type="hidden" name="op" value="toggle" /><button className="btn">{m.active ? '사용 중지' : '다시 사용'}</button></form>
+              <form action={updateMember}><input type="hidden" name="id" value={m.id} /><input type="hidden" name="op" value="reset" /><button className="btn">비밀번호 초기화</button></form></div>}</td></tr>)}</tbody></table>
+        <form action={addMember} className="row section"><input name="name" placeholder="이름" required /><input name="email" type="email" placeholder="이메일" required />
+          <select name="role">{Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select><button className="btn primary">팀원 추가</button></form>
+        <p className="note">관리자: 전체 · 원장: 대시보드·보고서·회의(근거 문장 포함, 고객 목록 제외) · 상담팀: 업로드·고객 상태·회의 · 열람자: 집계 수치만. 연락 금지 해제와 데이터 삭제는 관리자만.</p>
+      </div>
+      <form action={saveTeam} className="card section grid"><h2>분석·보존 설정</h2>
+        <label className="f">보존기간(일) — 마지막 활동 후 이 기간이 지나면 삭제 대상<input type="number" name="retention" min={30} max={3650} defaultValue={Number(t.retention_days)} style={{ width: 120 }} /></label>
+        <label className="f">경쟁·비교 키워드(쉼표 구분)<textarea name="competitors" rows={2} defaultValue={comps.join(', ')} /></label>
+        <label className="row"><input type="checkbox" name="ai" defaultChecked={!!t.allow_external_ai} disabled={!ai.env || !ai.key} /> 외부 AI 요약 허용 (마스킹된 집계 질문만 전송)</label>
+        <p className="note">서버 설정: ALLOW_EXTERNAL_AI={ai.env ? 'true' : 'false'} · API 키 {ai.key ? '있음(서버 전용)' : '없음'} → 현재 {ai.enabled ? '허용됨' : '차단됨'}. 서버 설정이 꺼져 있으면 이 체크는 켤 수 없습니다.</p>
+        <div><button className="btn primary">저장</button></div></form>
+      <div className="card section grid"><h2>삭제</h2>
+        <p className="note">원본 파일은 저장하지 않습니다. 저장되는 것은 가명 고객, 개인정보를 가린 상담 문장, 연락처 해시뿐입니다. 연락 금지 고객은 재연락 방지를 위해 해시와 표시만 남깁니다.</p>
+        <form action={purge}><button className="btn">보존기간 지난 데이터 지금 삭제</button></form>
+        <form action={wipe} className="row"><input name="confirm" placeholder="‘전체 삭제’ 입력" /><button className="btn danger">팀 상담 데이터 전체 삭제</button></form>
+      </div>
+    </>
+  );
+}

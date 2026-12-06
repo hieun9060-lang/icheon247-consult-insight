@@ -1,0 +1,107 @@
+import { pageUser, pickDate } from '../../../lib/server/page';
+import { requireUser, can } from '../../../lib/server/auth';
+import { db, audit, now } from '../../../lib/server/db';
+import { loadCtx } from '../../../lib/server/store';
+import { weekly, followUps } from '../../../lib/engine/analyze';
+import { DEFAULT_CONCEPTS } from '../../../lib/engine/lexicon';
+import { listGuides, listActions, listMeetings } from '../../../lib/server/guides';
+import { todayKST } from '../../../lib/engine/dates';
+import { ACT_LABEL } from '../../../lib/engine/normalize';
+import { revalidatePath } from 'next/cache';
+import { Evidence, WeekPicker } from '../../../components/Ui';
+
+const s = (fd: FormData, k: string, max = 4000) => String(fd.get(k) ?? '').trim().slice(0, max);
+async function addMeeting(fd: FormData) {
+  'use server'; const u = await requireUser('meeting');
+  await (await db()).run('INSERT INTO meetings (team_id, date, title, attendees, notes, week_start, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)', u.teamId, s(fd, 'date', 10) || todayKST(), s(fd, 'title', 200) || '상담팀 주간 회의', s(fd, 'attendees', 300), s(fd, 'notes', 8000), s(fd, 'week', 10), u.id, now());
+  audit(u.teamId, u.id, 'meeting_add'); revalidatePath('/meeting');
+}
+async function saveGuide(fd: FormData) {
+  'use server'; const u = await requireUser('meeting');
+  const id = Number(fd.get('id') || 0); const q = s(fd, 'question', 300), a = s(fd, 'answer');
+  if (!q || !a) return;
+  if (id) await (await db()).run("UPDATE guides SET question = ?, answer = ?, updated_by = ?, updated_at = ? WHERE id = ? AND team_id = ?", q, a, u.id, now(), id, u.teamId);
+  else await (await db()).run('INSERT INTO guides (team_id, concept, question, answer, updated_by, updated_at) VALUES (?,?,?,?,?,?)', u.teamId, s(fd, 'concept', 40), q, a, u.id, now());
+  audit(u.teamId, u.id, 'guide_save', { id }); revalidatePath('/meeting');
+}
+async function addAction(fd: FormData) {
+  'use server'; const u = await requireUser('meeting');
+  const t = s(fd, 'title', 300); if (!t) return;
+  await (await db()).run('INSERT INTO actions (team_id, meeting_id, title, owner, due, created_by, updated_at) VALUES (?,?,?,?,?,?,?)', u.teamId, Number(fd.get('meeting_id')) || null, t, s(fd, 'owner', 60), s(fd, 'due', 10) || null, u.id, now());
+  audit(u.teamId, u.id, 'action_add'); revalidatePath('/meeting');
+}
+async function setActionStatus(fd: FormData) {
+  'use server'; const u = await requireUser('meeting');
+  const st = s(fd, 'status'); if (!['todo', 'doing', 'done'].includes(st)) return;
+  await (await db()).run("UPDATE actions SET status = ?, updated_at = ? WHERE id = ? AND team_id = ?", st, now(), Number(fd.get('id')), u.teamId);
+  revalidatePath('/meeting');
+}
+
+export default async function Meeting({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const u = await pageUser('meeting');
+  const date = pickDate((await searchParams).week);
+  const ctx = await loadCtx(u.teamId);
+  const w = weekly(ctx, date);
+  const guides = await listGuides(u.teamId), actions = await listActions(u.teamId), meetings = await listMeetings(u.teamId);
+  const fu = can(u.role, 'view_customers') ? followUps(ctx, todayKST()).slice(0, 25) : [];
+  const label = (id: string) => DEFAULT_CONCEPTS.find(c => c.id === id)?.label ?? id;
+  const agenda = [
+    `[${w.label}] 신규 문의 ${w.current.newInquiries}명(지난주 ${w.previous.newInquiries}) · 방문 ${w.current.visited} · 등록 ${w.current.registered} · 환불 ${w.current.refunded}`,
+    `많이 물은 주제: ${w.insights.questionConcepts.slice(0, 4).map(q => `${q.label} ${q.customers}명${q.gap ? '(안내 부족)' : ''}`).join(', ') || '없음'}`,
+    `보류 사유: ${w.insights.holdReasons.map(h => `${h.key} ${h.customers}`).join(', ') || '없음'} / 비교 언급: ${w.insights.competitors.map(h => h.key).join(', ') || '없음'}`,
+  ].join('\n');
+  return (
+    <>
+      <div className="row"><div><h1>상담팀 회의 · 다음 상담 응대 가이드</h1><p className="sub">{w.label} 데이터로 회의 안건을 만들고, 답변 가이드와 실행과제를 기록합니다.</p></div><div className="spacer" /><WeekPicker value={date} path="/meeting" /></div>
+      <div className="grid g2">
+        <div className="card"><h2>회의 기록 추가</h2>
+          <form action={addMeeting} className="grid">
+            <input type="hidden" name="week" value={w.weekStart} />
+            <div className="row"><label className="f">회의일<input type="date" name="date" defaultValue={todayKST()} /></label><label className="f" style={{ flex: 1 }}>제목<input name="title" defaultValue={`상담팀 주간 회의 ${w.label}`} /></label></div>
+            <label className="f">참석자(직원)<input name="attendees" /></label>
+            <label className="f">안건·결정 사항 (학생·학부모 개인정보는 쓰지 마세요)<textarea name="notes" rows={7} defaultValue={agenda + '\n\n결정 사항:\n- '} /></label>
+            <button className="btn primary">회의 저장</button>
+          </form></div>
+        <div className="card"><h2>실행과제</h2>
+          <form action={addAction} className="row" style={{ marginBottom: 10 }}>
+            <input name="title" placeholder="과제" style={{ flex: 1, minWidth: 160 }} required /><input name="owner" placeholder="담당" size={6} /><input type="date" name="due" />
+            <select name="meeting_id"><option value="">회의 연결 없음</option>{meetings.map(m => <option key={String(m.id)} value={String(m.id)}>{String(m.date)} {String(m.title).slice(0, 18)}</option>)}</select>
+            <button className="btn">추가</button></form>
+          <table className="t"><tbody>{actions.map(a => (
+            <tr key={String(a.id)}><td style={{ textDecoration: a.status === 'done' ? 'line-through' : undefined }}>{String(a.title)}<div className="note">{a.meeting_title ? String(a.meeting_title) : ''}</div></td><td>{a.owner ? String(a.owner) : ''}</td><td>{a.due ? String(a.due) : ''}</td>
+              <td><form action={setActionStatus} className="row"><input type="hidden" name="id" value={String(a.id)} />
+                {(['todo', 'doing', 'done'] as const).map(st => <button key={st} name="status" value={st} className={`btn ${a.status === st ? 'primary' : ''}`} style={{ padding: '2px 8px' }}>{{ todo: '할 일', doing: '진행', done: '완료' }[st]}</button>)}</form></td></tr>))}</tbody></table>
+          {!actions.length && <p className="note">아직 없음</p>}
+          <p><a className="btn" href="/api/export?kind=actions-csv">실행과제 CSV</a></p></div>
+      </div>
+
+      <div className="card section"><div className="row"><h2 style={{ margin: 0 }}>다음 상담 응대 가이드</h2><div className="spacer" /><a className="btn" href="/api/export?kind=guides-md">가이드 내려받기</a></div>
+        <p className="note">이번 주 고객이 많이 물은 주제 순서입니다. 팀이 합의한 답변을 적어 두면 다음 상담·원장 보고서·AI 검색 FAQ에 같이 쓰입니다.</p>
+        <div className="grid g2">{w.insights.questionConcepts.slice(0, 8).map(q => {
+          const g = guides.find(x => x.concept === q.id);
+          const faq = w.insights.aeo.find(a => a.concept === q.id)?.faq ?? q.label;
+          return (
+            <form key={q.id} action={saveGuide} className="card grid" style={{ padding: 12 }}>
+              <div className="row"><b>{q.label}</b><span className="tag">{q.customers}명</span>{q.gap && <span className="tag warn">안내 기록 부족</span>}</div>
+              <input type="hidden" name="id" value={g?.id ?? ''} /><input type="hidden" name="concept" value={q.id} />
+              <input name="question" defaultValue={g?.question ?? faq} />
+              <textarea name="answer" rows={3} defaultValue={g?.answer ?? ''} placeholder="팀 합의 답변 (수치·조건은 최신 모집요강과 대조)" />
+              <Evidence u={u} items={q.evidence} />
+              <div><button className="btn">{g ? '수정 저장' : '답변 저장'}</button>{g && <span className="note"> 마지막 수정 {g.updated_at}</span>}</div>
+            </form>);
+        })}</div>
+        {guides.filter(g => !w.insights.questionConcepts.slice(0, 8).some(q => q.id === g.concept)).length > 0 && <details className="section"><summary>이번 주 상위 주제 외 저장된 가이드</summary>
+          {guides.filter(g => !w.insights.questionConcepts.slice(0, 8).some(q => q.id === g.concept)).map(g => <p key={g.id} className="ev"><b>[{label(g.concept)}] {g.question}</b><br />{g.answer}</p>)}</details>}
+      </div>
+
+      {can(u.role, 'view_customers') && <div className="card section"><div className="row"><h2 style={{ margin: 0 }}>다음 상담 대상</h2><div className="spacer" /><a className="btn" href="/api/export?kind=followups-csv">CSV</a></div>
+        <p className="note">미등록 · 연락 금지 제외 · 최근 활동 후 7일 이상 경과했거나 보류/방문예약 상태. 가명 ID와 ‘업로드#/데이터 행’으로 원본 상담일지에서 찾으세요.</p>
+        <table className="t"><thead><tr><th>가명 ID</th><th>현재 상태</th><th>최근 활동</th><th className="n">경과일</th><th>경로</th></tr></thead>
+          <tbody>{fu.map(c => <tr key={c.id}><td><a href={`/customers/${c.id}`}>{c.pseudo}</a></td><td>{c.currentStatusRaw || ACT_LABEL[c.currentStatus]}</td><td>{c.lastActivityDate ?? '불명'}</td><td className="n">{c.idleDays ?? '불명'}</td><td>{c.channel || '불명'}</td></tr>)}</tbody></table></div>}
+
+      <div className="card section"><h2>회의 기록</h2>
+        {meetings.map(m => <details key={String(m.id)}><summary>{String(m.date)} · {String(m.title)}</summary><p className="note">참석: {String(m.attendees ?? '')}</p><pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>{String(m.notes ?? '')}</pre></details>)}
+        {!meetings.length && <p className="note">아직 없음</p>}</div>
+    </>
+  );
+}

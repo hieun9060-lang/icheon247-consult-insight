@@ -1,0 +1,250 @@
+import 'server-only';
+import { db, audit, requireSecret, now, Db, Row, Param } from './db';
+import { FieldKey, PII_FIELDS, fieldLabel } from '../engine/fields';
+import { normalizeRow, NormRecord, ActType } from '../engine/normalize';
+import { pseudoId, hmac } from '../engine/pii';
+import { addDays, todayKST } from '../engine/dates';
+import type { Ctx, Cust, Act } from '../engine/analyze';
+import { DEFAULT_COMPETITORS } from '../engine/lexicon';
+
+// 상태 우선순위: 날짜가 같으면 더 진행된 상태를 현재 상태로
+const RANK: Record<string, number> = { note: 0, inquiry: 0, other: 0, no_answer: 1, hold: 2, visit_booked: 3, visited: 4, applied: 5, registered: 6, refunded: 7, dnc: 9 };
+
+export interface ImportReport {
+  uploadId: number; rowsRead: number; rowsSkipped: number;
+  customersNew: number; customersUpdated: number; duplicateRowsMerged: number;
+  activitiesInserted: number; activitiesDuplicate: number;
+  statusChanges: number; dncBlocked: number; dncNew: number;
+  piiColumnsDropped: string[]; ignoredColumns: number; maskedInText: number;
+  warnings: { row: number; msg: string }[];
+  verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] };
+}
+
+export function normalizeAll(rows: string[][], mapping: FieldKey[], ref: string) {
+  const secret = requireSecret('HMAC_SECRET');
+  const recs: NormRecord[] = []; let skipped = 0;
+  rows.forEach((r, i) => { const n = normalizeRow(r, mapping, i, { secret, ref }); if (n) recs.push(n); else skipped++; });
+  return { recs, skipped };
+}
+
+const n = (v: unknown) => Number(v ?? 0);
+
+export async function importRows(teamId: number, userId: number, rows: string[][], mapping: FieldKey[], ref: string, source: string): Promise<ImportReport> {
+  const { recs, skipped } = normalizeAll(rows, mapping, ref);
+  const secret = requireSecret('HMAC_SECRET');
+  return (await db()).tx(async d => {
+    const uploadId = await d.insert('INSERT INTO uploads (team_id, user_id, source, row_count, ref_date, mapping_json, created_at) VALUES (?,?,?,?,?,?,?)',
+      teamId, userId, source, rows.length, ref, JSON.stringify(mapping), now());
+    const rep: ImportReport = {
+      uploadId, rowsRead: rows.length, rowsSkipped: skipped, customersNew: 0, customersUpdated: 0, duplicateRowsMerged: 0,
+      activitiesInserted: 0, activitiesDuplicate: 0, statusChanges: 0, dncBlocked: 0, dncNew: 0,
+      piiColumnsDropped: [...new Set(mapping.filter(m => PII_FIELDS.has(m)).map(fieldLabel))],
+      ignoredColumns: mapping.filter(m => m === 'ignore').length, maskedInText: 0, warnings: [],
+      verification: { ok: true, checks: [] },
+    };
+    // 왕복 횟수를 줄이려고 팀의 식별 해시·기존 활동 해시를 한 번에 읽는다
+    const ident = new Map((await d.all<{ ident_hash: string; customer_id: number }>('SELECT ident_hash, customer_id FROM identifiers WHERE team_id = ?', teamId)).map(r => [r.ident_hash, n(r.customer_id)]));
+    const knownActs = new Set((await d.all<{ hash: string }>('SELECT hash FROM activities WHERE team_id = ?', teamId)).map(r => r.hash));
+    const touched = new Set<number>(), seenThisUpload = new Set<number>();
+    const pendingActs: Param[][] = [];
+    const pendingIdents: Param[][] = [];
+
+    for (const r of recs) {
+      rep.maskedInText += r.masked;
+      r.warnings.forEach(w => rep.warnings.push({ row: r.rowIndex + 1, msg: w }));
+      let cid: number | undefined;
+      for (const k of r.identKeys) { cid = ident.get(k); if (cid) break; }
+      if (!cid) {
+        const pseudo = pseudoId(hmac(secret, `${teamId}:${r.identKeys[0]}`));
+        cid = await d.insert(`INSERT INTO customers (team_id, pseudo, track, gender, school_type, grade, channel, first_counselor, assignee, first_inquiry_date, first_inquiry_estimated, created_upload, updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, teamId, pseudo, r.track, r.gender, r.schoolType, r.grade, r.channel, r.firstCounselor, r.assignee,
+          r.firstInquiryDate, r.firstInquiryEstimated ? 1 : 0, uploadId, now());
+        rep.customersNew++;
+      } else {
+        if (seenThisUpload.has(cid)) rep.duplicateRowsMerged++; else if (!touched.has(cid)) rep.customersUpdated++;
+        // 빈 값만 채움(기존 값은 덮어쓰지 않음). 최초 문의일은 확정값·더 이른 날짜 우선
+        const cur = (await d.get<Row>('SELECT first_inquiry_date, first_inquiry_estimated FROM customers WHERE id = ? AND team_id = ?', cid, teamId))!;
+        const curD = cur.first_inquiry_date as string | null, curEst = !!n(cur.first_inquiry_estimated);
+        const better = !!r.firstInquiryDate && (!curD || (!r.firstInquiryEstimated && curEst) || (r.firstInquiryEstimated === curEst && r.firstInquiryDate < curD));
+        await d.run(`UPDATE customers SET track = COALESCE(NULLIF(track,''), ?), gender = COALESCE(NULLIF(gender,''), ?), school_type = COALESCE(NULLIF(school_type,''), ?),
+          channel = COALESCE(NULLIF(channel,''), ?), first_counselor = COALESCE(NULLIF(first_counselor,''), ?), assignee = COALESCE(NULLIF(?, ''), assignee),
+          first_inquiry_date = ?, first_inquiry_estimated = ? WHERE id = ? AND team_id = ?`,
+          r.track, r.gender, r.schoolType, r.channel, r.firstCounselor, r.assignee,
+          better ? r.firstInquiryDate : curD, better ? (r.firstInquiryEstimated ? 1 : 0) : (curEst ? 1 : 0), cid, teamId);
+      }
+      // 원본에서 다시 찾을 수 있도록 '업로드 번호 + 데이터 행 번호'만 남긴다(개인정보 아님)
+      await d.run('UPDATE customers SET last_upload_id = ?, last_row = ? WHERE id = ?', uploadId, r.rowIndex + 1, cid);
+      for (const k of r.identKeys) if (!ident.has(k)) { ident.set(k, cid); pendingIdents.push([teamId, k, cid]); }
+      seenThisUpload.add(cid); touched.add(cid);
+
+      for (const a of r.activities) {
+        if (knownActs.has(a.hash)) { rep.activitiesDuplicate++; continue; }
+        knownActs.add(a.hash); rep.activitiesInserted++;
+        pendingActs.push([teamId, cid, uploadId, a.date, a.dateInferred ? 1 : 0, a.future ? 1 : 0, a.staff, a.type, a.source, a.text, JSON.stringify(a.segments), a.hash]);
+      }
+      await flush(d, pendingIdents, pendingActs, 150);
+      await applyStatus(d, teamId, cid, r.statusType, r.statusRaw, r.statusDate, `upload:${uploadId}`, rep);
+      const dncAct = r.activities.find(a => a.type === 'dnc');
+      if (dncAct) await applyStatus(d, teamId, cid, 'dnc', '연락 금지(상담 이력)', dncAct.date, `upload:${uploadId}`, rep);
+    }
+    await flush(d, pendingIdents, pendingActs, 0);
+    for (const cid of touched) await refreshDates(d, teamId, cid);
+
+    const actual = n((await d.get<Row>('SELECT COUNT(*) AS n FROM activities WHERE team_id = ? AND upload_id = ?', teamId, uploadId))!.n);
+    const custTotal = n((await d.get<Row>('SELECT COUNT(*) AS n FROM customers WHERE team_id = ?', teamId))!.n);
+    const custWithIdent = n((await d.get<Row>('SELECT COUNT(DISTINCT customer_id) AS n FROM identifiers WHERE team_id = ?', teamId))!.n);
+    const badDates = n((await d.get<Row>(`SELECT COUNT(*) AS n FROM customers c WHERE c.team_id = ? AND c.last_activity_date IS NOT NULL
+      AND c.last_activity_date <> (SELECT MAX(a.date) FROM activities a WHERE a.customer_id = c.id AND a.date IS NOT NULL)`, teamId))!.n);
+    rep.verification.checks = [
+      { name: '이번 업로드로 저장된 활동 수 = 신규 활동 수', expected: rep.activitiesInserted, actual, ok: rep.activitiesInserted === actual },
+      { name: '모든 고객이 식별 해시를 가짐', expected: custTotal, actual: custWithIdent, ok: custTotal === custWithIdent },
+      { name: '최근 활동일 = 활동 최댓값 (불일치 건수)', expected: 0, actual: badDates, ok: badDates === 0 },
+      { name: '읽은 행 = 처리 행 + 건너뛴 행', expected: rows.length, actual: recs.length + skipped, ok: rows.length === recs.length + skipped },
+    ];
+    rep.verification.ok = rep.verification.checks.every(c => c.ok);
+    await d.run('UPDATE uploads SET report_json = ? WHERE id = ?', JSON.stringify({ ...rep, warnings: rep.warnings.slice(0, 200) }), uploadId);
+    await audit(teamId, userId, 'upload', { uploadId, rows: rows.length, new: rep.customersNew, updated: rep.customersUpdated }, d);
+    return rep;
+  });
+}
+
+async function flush(d: Db, idents: Param[][], acts: Param[][], min: number) {
+  if (idents.length && idents.length >= min) {
+    const b = idents.splice(0);
+    await d.run(`INSERT INTO identifiers (team_id, ident_hash, customer_id) VALUES ${b.map(() => '(?,?,?)').join(',')} ON CONFLICT DO NOTHING`, ...b.flat());
+  }
+  while (acts.length && acts.length >= Math.max(min, 1)) {
+    const b = acts.splice(0, 200);
+    await d.run(`INSERT INTO activities (team_id, customer_id, upload_id, date, date_inferred, future, staff, type, source, text, segments_json, hash)
+      VALUES ${b.map(() => '(?,?,?,?,?,?,?,?,?,?,?,?)').join(',')} ON CONFLICT DO NOTHING`, ...b.flat());
+  }
+}
+
+/** 상태 변경 + 이력. 연락금지(dnc) 고객은 업로드로 상태가 풀리지 않는다 */
+export async function applyStatus(d: Db, teamId: number, cid: number, type: ActType, raw: string, date: string | null, by: string,
+  rep?: Pick<ImportReport, 'statusChanges' | 'dncBlocked' | 'dncNew'>, reason?: string) {
+  if (!raw && type === 'note') return;
+  const c = await d.get<Row>('SELECT current_status, current_status_raw, status_date, dnc FROM customers WHERE id = ? AND team_id = ?', cid, teamId);
+  if (!c) throw new Error('고객 없음');
+  const from = String(c.current_status);
+  const hist = (to: string, blocked: number, why: string | null) =>
+    d.run('INSERT INTO status_history (team_id, customer_id, from_status, to_status, raw, at_date, changed_by, reason, blocked, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      teamId, cid, from, to, raw, date, by, why, blocked, now());
+  if (n(c.dnc) && type !== 'dnc') {
+    if (raw && raw !== c.current_status_raw) { await hist(type, 1, '연락 금지 고객 — 자동 변경 차단'); if (rep) rep.dncBlocked++; }
+    return;
+  }
+  if (type === 'dnc') {
+    if (!n(c.dnc)) {
+      await d.run('UPDATE customers SET dnc = 1, dnc_since = ?, current_status = ?, current_status_raw = ?, status_date = ?, updated_at = ? WHERE id = ?', date ?? todayKST(), 'dnc', raw || '연락 금지', date, now(), cid);
+      await hist('dnc', 0, reason ?? null);
+      if (rep) { rep.dncNew++; rep.statusChanges++; }
+    }
+    return;
+  }
+  const curDate = (c.status_date as string | null) ?? '';
+  const newer = !curDate || (date ?? '') > curDate || ((date ?? '') === curDate && (RANK[type] ?? 0) >= (RANK[from] ?? 0));
+  if (by.startsWith('upload:') && !newer) return;
+  if (from === type && c.current_status_raw === raw) return;
+  await d.run('UPDATE customers SET current_status = ?, current_status_raw = ?, status_date = COALESCE(?, status_date), updated_at = ? WHERE id = ?', type, raw, date, now(), cid);
+  await hist(type, 0, reason ?? null);
+  if (rep) rep.statusChanges++;
+}
+
+export async function setStatusManual(teamId: number, cid: number, userId: number, type: ActType, raw: string, reason: string) {
+  return (await db()).tx(async d => {
+    await applyStatus(d, teamId, cid, type, raw, todayKST(), `user:${userId}`, undefined, reason || undefined);
+    await audit(teamId, userId, 'status_change', { cid, raw }, d);
+  });
+}
+
+export async function clearDnc(teamId: number, cid: number, userId: number, reason: string) {
+  if (!reason || reason.trim().length < 5) throw new Error('해제 사유(5자 이상)를 입력하세요');
+  return (await db()).tx(async d => {
+    const c = await d.get<Row>('SELECT dnc FROM customers WHERE id = ? AND team_id = ?', cid, teamId);
+    if (!c || !n(c.dnc)) throw new Error('연락 금지 상태가 아닙니다');
+    await d.run("UPDATE customers SET dnc = 0, current_status = 'note', current_status_raw = '연락금지 해제', updated_at = ? WHERE id = ?", now(), cid);
+    await d.run('INSERT INTO status_history (team_id, customer_id, from_status, to_status, raw, at_date, changed_by, reason, blocked, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)',
+      teamId, cid, 'dnc', 'note', '연락금지 해제', todayKST(), `user:${userId}`, reason, now());
+    await audit(teamId, userId, 'dnc_clear', { cid, reason }, d);
+  });
+}
+
+async function refreshDates(d: Db, teamId: number, cid: number) {
+  const r = (await d.get<{ mn: string | null; mx: string | null }>('SELECT MIN(date) AS mn, MAX(date) AS mx FROM activities WHERE team_id = ? AND customer_id = ? AND date IS NOT NULL', teamId, cid))!;
+  await d.run('UPDATE customers SET last_activity_date = ? WHERE id = ?', r.mx ?? null, cid);
+  await d.run('UPDATE customers SET first_inquiry_date = ?, first_inquiry_estimated = 1 WHERE id = ? AND first_inquiry_date IS NULL', r.mn ?? null, cid);
+}
+
+export async function loadCtx(teamId: number): Promise<Ctx> {
+  const d = await db();
+  const customers: Cust[] = (await d.all<Row>('SELECT * FROM customers WHERE team_id = ?', teamId)).map(r => ({
+    id: n(r.id), pseudo: String(r.pseudo), channel: String(r.channel ?? ''), track: String(r.track ?? ''), gender: String(r.gender ?? ''),
+    schoolType: String(r.school_type ?? ''), firstInquiryDate: (r.first_inquiry_date as string) ?? null, firstInquiryEstimated: !!n(r.first_inquiry_estimated),
+    lastActivityDate: (r.last_activity_date as string) ?? null, currentStatus: r.current_status as ActType, currentStatusRaw: String(r.current_status_raw ?? ''), dnc: !!n(r.dnc),
+  }));
+  const activities: Act[] = (await d.all<Row>('SELECT customer_id, date, type, staff, source, text, segments_json FROM activities WHERE team_id = ?', teamId)).map(r => ({
+    customerId: n(r.customer_id), date: (r.date as string) ?? null, type: r.type as ActType, staff: String(r.staff ?? ''), source: String(r.source),
+    text: String(r.text ?? ''), segments: JSON.parse(String(r.segments_json ?? '[]')),
+  }));
+  const t = await d.get<Row>('SELECT competitors_json FROM teams WHERE id = ?', teamId);
+  return { customers, activities, competitors: t?.competitors_json ? JSON.parse(String(t.competitors_json)) : DEFAULT_COMPETITORS };
+}
+
+/** 업로드 1건 삭제: 해당 업로드로 생긴 활동 삭제, 활동이 남지 않은 고객 삭제(연락금지 고객은 보호 목록 유지) */
+export async function deleteUpload(teamId: number, uploadId: number, userId: number) {
+  return (await db()).tx(async d => {
+    if (!await d.get('SELECT id FROM uploads WHERE id = ? AND team_id = ?', uploadId, teamId)) throw new Error('업로드를 찾을 수 없습니다');
+    const affected = (await d.all<Row>('SELECT DISTINCT customer_id FROM activities WHERE team_id = ? AND upload_id = ?', teamId, uploadId)).map(r => n(r.customer_id));
+    const acts = await d.run('DELETE FROM activities WHERE team_id = ? AND upload_id = ?', teamId, uploadId);
+    let removed = 0;
+    for (const cid of affected) {
+      const left = n((await d.get<Row>('SELECT COUNT(*) AS n FROM activities WHERE customer_id = ?', cid))!.n);
+      const c = (await d.get<Row>('SELECT dnc FROM customers WHERE id = ?', cid))!;
+      if (!left && !n(c.dnc)) { await d.run('DELETE FROM customers WHERE id = ? AND team_id = ?', cid, teamId); removed++; }
+      else await refreshDates(d, teamId, cid);
+    }
+    await d.run('UPDATE customers SET created_upload = NULL WHERE team_id = ? AND created_upload = ?', teamId, uploadId);
+    await d.run('DELETE FROM uploads WHERE id = ? AND team_id = ?', uploadId, teamId);
+    await audit(teamId, userId, 'delete_upload', { uploadId, acts, removed }, d);
+    return { activitiesDeleted: acts, customersDeleted: removed };
+  });
+}
+
+/** 보존기간 경과 데이터 삭제. 연락금지 고객은 해시·표시만 남기고 상담 본문·속성은 삭제 */
+export async function purgeExpired(teamId: number, today = todayKST(), userId: number | null = null) {
+  return (await db()).tx(async d => {
+    const t = (await d.get<Row>('SELECT retention_days FROM teams WHERE id = ?', teamId))!;
+    const cutoff = addDays(today, -n(t.retention_days));
+    const old = await d.all<Row>("SELECT id, dnc FROM customers WHERE team_id = ? AND COALESCE(last_activity_date, first_inquiry_date, substr(updated_at,1,10)) < ?", teamId, cutoff);
+    let removed = 0, scrubbed = 0;
+    for (const c of old) {
+      if (n(c.dnc)) {
+        await d.run('DELETE FROM activities WHERE customer_id = ?', n(c.id));
+        await d.run("UPDATE customers SET track='', gender='', school_type='', channel='', first_counselor='', assignee='' WHERE id = ?", n(c.id));
+        scrubbed++;
+      } else { await d.run('DELETE FROM customers WHERE id = ?', n(c.id)); removed++; }
+    }
+    await d.run('DELETE FROM sessions WHERE expires_at < ?', new Date().toISOString());
+    await audit(teamId, userId, 'purge', { cutoff, removed, scrubbed }, d);
+    return { cutoff, customersDeleted: removed, dncKeptScrubbed: scrubbed };
+  });
+}
+
+export async function purgeAllTeams() {
+  const teams = await (await db()).all<Row>('SELECT id FROM teams');
+  const out = [];
+  for (const t of teams) out.push({ team: n(t.id), ...(await purgeExpired(n(t.id))) });
+  return out;
+}
+
+export async function deleteAllTeamData(teamId: number, userId: number) {
+  return (await db()).tx(async d => {
+    for (const t of ['activities', 'status_history', 'identifiers', 'customers', 'uploads', 'guides', 'actions', 'meetings']) await d.run(`DELETE FROM ${t} WHERE team_id = ?`, teamId);
+    await audit(teamId, userId, 'delete_all', undefined, d);
+  });
+}
+
+export async function statusHistory(teamId: number, cid: number) {
+  return (await db()).all<Row>('SELECT from_status, to_status, raw, at_date, changed_by, reason, blocked, created_at FROM status_history WHERE team_id = ? AND customer_id = ? ORDER BY id', teamId, cid);
+}

@@ -1,0 +1,57 @@
+import { requireUser, HttpError } from '../../../lib/server/auth';
+import { loadCtx } from '../../../lib/server/store';
+import { directorReport, toCsv, mdToHtml, fmtRate } from '../../../lib/engine/report';
+import { weeklySeries, cumulative, followUps } from '../../../lib/engine/analyze';
+import { listGuides, listActions } from '../../../lib/server/guides';
+import { todayKST } from '../../../lib/engine/dates';
+import { audit, db } from '../../../lib/server/db';
+import { ACT_LABEL } from '../../../lib/engine/normalize';
+
+export const runtime = 'nodejs';
+const file = (body: string, name: string, type: string) => new Response(body, { headers: {
+  'content-type': `${type}; charset=utf-8`, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, 'cache-control': 'no-store' } });
+
+export async function GET(req: Request) {
+  try {
+    const url = new URL(req.url);
+    const kind = url.searchParams.get('kind') ?? '';
+    const wk = url.searchParams.get('week');
+    const date = wk && /^\d{4}-\d{2}-\d{2}$/.test(wk) ? wk : todayKST();
+    const u = await requireUser(kind === 'followups-csv' ? 'view_customers' : 'export');
+    const ctx = await loadCtx(u.teamId);
+    audit(u.teamId, u.id, 'export', { kind, date });
+    switch (kind) {
+      case 'report-md': return file(directorReport(ctx, date, await listGuides(u.teamId)).markdown, `원장보고서_${date}.md`, 'text/markdown');
+      case 'report-html': return file(mdToHtml(directorReport(ctx, date, await listGuides(u.teamId)).markdown, `원장보고서 ${date}`), `원장보고서_${date}.html`, 'text/html');
+      case 'weekly-csv': {
+        const s = weeklySeries(ctx, date, 12);
+        return file(toCsv([['주차', '신규문의', '신규(추정)', '상담고객', '상담기록', '부재', '방문예약', '방문', '접수', '등록', '환불', '보류'],
+          ...s.map(w => [w.label, w.newInquiries, w.newInquiriesEstimated, w.activeCustomers, w.activities, w.no_answer, w.visit_booked, w.visited, w.applied, w.registered, w.refunded, w.hold])]), `주차별_${date}.csv`, 'text/csv');
+      }
+      case 'cumulative-csv': {
+        const c = cumulative(ctx);
+        const rows: (string | number)[][] = [['구분', '값', '고객', '방문예약', '방문', '접수', '등록', '환불', '등록률']];
+        for (const [g, list] of [['접수경로', c.byChannel], ['계열', c.byTrack], ['학력', c.bySchoolType], ['성별', c.byGender]] as const)
+          for (const b of list) rows.push([g, b.key, b.customers, b.visitBooked, b.visited, b.applied, b.registered, b.refunded, fmtRate(b.regRate)]);
+        return file(toCsv(rows), `누적현황_${todayKST()}.csv`, 'text/csv');
+      }
+      case 'guides-md': {
+        const g = await listGuides(u.teamId);
+        return file(['# 다음 상담 응대 가이드', '', ...g.flatMap(x => [`## ${x.question}`, '', x.answer, ''])].join('\n'), `응대가이드_${todayKST()}.md`, 'text/markdown');
+      }
+      case 'actions-csv': {
+        const a = await listActions(u.teamId);
+        return file(toCsv([['과제', '담당', '기한', '상태', '회의'], ...a.map(x => [x.title, x.owner, x.due, x.status, x.meeting_title])]), `실행과제_${todayKST()}.csv`, 'text/csv');
+      }
+      case 'followups-csv': {
+        const f = followUps(ctx, todayKST());
+        const up = new Map((await (await db()).all('SELECT id, last_upload_id, last_row FROM customers WHERE team_id = ?', u.teamId) as { id: number; last_upload_id: number; last_row: number }[]).map(r => [r.id, r]));
+        return file(toCsv([['가명ID', '현재상태', '최근활동일', '경과일', '접수경로', '원본 찾기(업로드#/데이터행)'],
+          ...f.map(c => [c.pseudo, c.currentStatusRaw || ACT_LABEL[c.currentStatus], c.lastActivityDate, c.idleDays, c.channel || '불명', `#${up.get(c.id)?.last_upload_id}/${up.get(c.id)?.last_row}행`])]), `다음상담대상_${todayKST()}.csv`, 'text/csv');
+      }
+      default: throw new HttpError(400, '알 수 없는 내보내기');
+    }
+  } catch (e) {
+    return new Response(e instanceof Error ? e.message : '오류', { status: e instanceof HttpError ? e.status : 400 });
+  }
+}
