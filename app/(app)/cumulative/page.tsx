@@ -34,9 +34,10 @@ export default async function Cumulative() {
           <p className="note">등록 대비 환불률 <RateCell r={c.refundRate} /></p></div>
         <div className="card"><h2>현재 상태(원본 표기)</h2><BarList items={c.status.slice(0, 10).map(s => ({ label: s.key, value: s.n }))} /></div>
       </div>
-      <div className="alert section">데이터 품질: 접수 경로 불명 {c.unknownChannel}명 · 최초 문의일 없음 {c.unknownFirstInquiry}명 · 최초 문의일 추정 {c.estimatedFirstInquiry}명. 비율은 표본 {MIN_N}명 미만이면 ‘표본 부족’으로 표시합니다.</div>
+      <div className="alert section">데이터 품질: 상담 구분 불명 {c.unknownChannel}명 · 최초 문의일 없음 {c.unknownFirstInquiry}명 · 최초 문의일 추정 {c.estimatedFirstInquiry}명. 비율은 표본 {MIN_N}명 미만이면 ‘표본 부족’으로 표시합니다.</div>
       <RecontactPanel r={c.recontact} u={u} scope="all" />
-      <div className="grid section"><Breakdown title="상담 구분(접수 경로)별" rows={c.byChannel} /></div>
+      <div className="grid section"><Breakdown title="상담 구분(전화·방문·온라인)별" rows={c.byChannel} /></div>
+      {c.byRegType.some(b => b.key !== '불명') && <div className="grid section"><Breakdown title="등록 구분(등록한 방식)별" rows={c.byRegType} /></div>}
       {c.byRecontactKind.some(b => b.key !== '불명') && <div className="grid section"><Breakdown title="재컨택 구분별" rows={c.byRecontactKind} /></div>}
       <div className="grid g2 section"><Breakdown title="코스픽(기본/표준/밀착)별" rows={c.byCourse} /><Breakdown title="계열·반별" rows={c.byTrack} /></div>
       <div className="grid g2 section"><Breakdown title="학력 구분별" rows={c.bySchoolType} /></div>

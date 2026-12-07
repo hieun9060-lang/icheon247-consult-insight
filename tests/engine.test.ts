@@ -143,13 +143,15 @@ describe('업로드용 양식(마스터 시트 순서)', () => {
     expect(t.rows).toHaveLength(4);
     const m = autoMap(t.rows, t.header);
     expect(m.method).toBe('master');
-    expect(m.mapping).toEqual(['customer_id', 'first_inquiry_date', 'channel', 'status', 'visit_date', 'track', 'student_name', 'gender', 'student_phone',
+    expect(m.mapping).toEqual(['customer_id', 'first_inquiry_date', 'channel', 'register_type', 'visit_date', 'track', 'student_name', 'gender', 'student_phone',
       'parent_name', 'parent_phone', 'parent_name', 'parent_phone', 'first_counselor', 'inquiry_summary', 'visit_counselor', 'visit_summary',
       'recontact_on', 'recontact_round', 'recontact_out', 'recontact_in', 'register_date', 'course', 'latest_note', 'latest_note', 'cancel_date']);
     const recs = t.rows.map((r, i) => normalizeRow(r, m.mapping, i, { secret: 's', ref: '2026-12-07' })!);
     expect(recs[0].activities.find(a => a.source === 'recontact')).toMatchObject({ date: '2026-11-24', type: 'recontact', text: '재컨택 결과: 부재' });
     expect(recs[2].statusType).toBe('registered');
+    expect(recs[2].statusRaw).toBe('등록(방문)');
     expect(recs[2].statusDate).toBe('2026-11-24');
+    expect(recs[0].statusRaw).toBe('');
     expect(recs[3].activities.some(a => a.source === 'recontact')).toBe(false);
     expect(JSON.stringify(recs)).not.toMatch(/가나다|0000-1111/);
   });

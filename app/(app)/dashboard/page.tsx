@@ -50,7 +50,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <div className="card"><Trend title="최근 8주 등록 고객" points={series.map(s => ({ label: s.label, value: s.registered }))} highlight={7} /></div>
       </div>
       <div className="grid g2 section">
-        <div className="card"><h2>이번 주 신규 문의 접수 경로</h2><BarList items={w.channels.map(x => ({ label: x.key, value: x.n }))} /></div>
+        <div className="card"><h2>이번 주 신규 문의 상담 구분(전화·방문·온라인)</h2><BarList items={w.channels.map(x => ({ label: x.key, value: x.n }))} /></div>
         <div className="card"><h2>이번 주 고객이 직접 물은 주제</h2>
           <BarList items={w.insights.questionConcepts.slice(0, 8).map(q => ({ label: q.label, value: q.customers, note: q.gap ? '안내 부족' : undefined }))} />
           <p className="note">질문 {w.insights.questionSegments}건 · 주제 불명 {w.insights.unclassifiedQuestions}건</p>

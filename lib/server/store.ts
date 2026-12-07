@@ -77,6 +77,7 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       // 재컨택 예정일: 파일에 값이 있으면 최신 파일 기준으로 갱신(칸을 비우면 예정 해제)
       if (mapping.includes('recontact_1') || mapping.includes('recontact_2') || mapping.includes('recontact_3'))
         await d.run('UPDATE customers SET recontact1 = COALESCE(?, recontact1), recontact2 = COALESCE(?, recontact2), recontact3 = COALESCE(?, recontact3) WHERE id = ?', r.recontactRounds[0], r.recontactRounds[1], r.recontactRounds[2], cid);
+      if (mapping.includes('register_type')) await d.run("UPDATE customers SET reg_type = COALESCE(NULLIF(?, ''), reg_type) WHERE id = ?", r.registerType, cid);
       if (mapping.includes('recontact_round')) await d.run("UPDATE customers SET recontact_kind = COALESCE(NULLIF(?, ''), recontact_kind) WHERE id = ?", r.recontactKind, cid);
       if (mapping.includes('recontact_date')) await d.run('UPDATE customers SET next_contact_date = CASE WHEN dnc = 1 THEN NULL ELSE ? END WHERE id = ?', r.recontactDate, cid);
       for (const k of r.identKeys) if (!ident.has(k)) { ident.set(k, cid); pendingIdents.push([teamId, k, cid]); }
@@ -188,7 +189,7 @@ export async function loadCtx(teamId: number): Promise<Ctx> {
     schoolType: String(r.school_type ?? ''), firstInquiryDate: (r.first_inquiry_date as string) ?? null, firstInquiryEstimated: !!n(r.first_inquiry_estimated),
     lastActivityDate: (r.last_activity_date as string) ?? null, currentStatus: r.current_status as ActType, currentStatusRaw: String(r.current_status_raw ?? ''), dnc: !!n(r.dnc),
     nextContactDate: (r.next_contact_date as string) ?? null,
-    course: String(r.course ?? ''), recontactKind: String(r.recontact_kind ?? ''),
+    course: String(r.course ?? ''), recontactKind: String(r.recontact_kind ?? ''), regType: String(r.reg_type ?? ''),
     recontactRounds: [r.recontact1, r.recontact2, r.recontact3].map(v => (v as string) ?? null),
   }));
   const activities: Act[] = (await d.all<Row>('SELECT customer_id, date, type, staff, source, text, segments_json FROM activities WHERE team_id = ?', teamId)).map(r => ({
@@ -214,12 +215,20 @@ export async function deleteUpload(teamId: number, uploadId: number, userId: num
     }
     await d.run('UPDATE customers SET created_upload = NULL WHERE team_id = ? AND created_upload = ?', teamId, uploadId);
     await d.run('DELETE FROM uploads WHERE id = ? AND team_id = ?', uploadId, teamId);
+    removed += await removeOrphans(d, teamId);
     await audit(teamId, userId, 'delete_upload', { uploadId, acts, removed }, d);
     return { activitiesDeleted: acts, customersDeleted: removed };
   });
 }
 
 /** 보존기간 경과 데이터 삭제. 연락금지 고객은 해시·표시만 남기고 상담 본문·속성은 삭제 */
+/** 상담 기록이 하나도 없고, 남아 있는 업로드에서 온 것도 아닌 고객 삭제(재컨택 금지 고객은 보호 목록으로 유지) */
+async function removeOrphans(d: Db, teamId: number) {
+  return d.run(`DELETE FROM customers WHERE team_id = ? AND dnc = 0
+    AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.customer_id = customers.id)
+    AND (last_upload_id IS NULL OR last_upload_id NOT IN (SELECT id FROM uploads WHERE team_id = ?))`, teamId, teamId);
+}
+
 export async function purgeExpired(teamId: number, today = todayKST(), userId: number | null = null) {
   return (await db()).tx(async d => {
     const t = (await d.get<Row>('SELECT retention_days FROM teams WHERE id = ?', teamId))!;
@@ -233,6 +242,7 @@ export async function purgeExpired(teamId: number, today = todayKST(), userId: n
         scrubbed++;
       } else { await d.run('DELETE FROM customers WHERE id = ?', n(c.id)); removed++; }
     }
+    removed += await removeOrphans(d, teamId);
     await d.run('DELETE FROM sessions WHERE expires_at < ?', new Date().toISOString());
     await audit(teamId, userId, 'purge', { cutoff, removed, scrubbed }, d);
     return { cutoff, customersDeleted: removed, dncKeptScrubbed: scrubbed };

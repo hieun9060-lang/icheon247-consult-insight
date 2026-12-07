@@ -8,7 +8,7 @@ export type FieldKey =
   | 'first_counselor' | 'inquiry_summary' | 'consumer_question' | 'counselor_guidance'
   | 'assignee' | 'status_date' | 'status' | 'recontact_1' | 'recontact_2' | 'recontact_3' | 'recontact_date' | 'history' | 'latest_note'
   | 'visit_date' | 'visit_counselor' | 'visit_summary' | 'recontact_on' | 'recontact_round' | 'recontact_out' | 'recontact_in'
-  | 'register_date' | 'cancel_date' | 'course';
+  | 'register_date' | 'cancel_date' | 'course' | 'register_type';
 
 export interface FieldDef { key: FieldKey; label: string; pii: boolean; hint: string }
 
@@ -25,7 +25,7 @@ export const FIELDS: FieldDef[] = [
   { key: 'gender', label: '성별', pii: false, hint: '남/여 (숙소 분석용)' },
   { key: 'school_type', label: '학력 구분', pii: false, hint: '재학/졸업/검정고시/N수' },
   { key: 'grade', label: '학년/수능 응시 횟수', pii: false, hint: '' },
-  { key: 'channel', label: '접수 경로', pii: false, hint: '전화/홈페이지/블로그/지인 등' },
+  { key: 'channel', label: '상담 구분', pii: false, hint: '상담 방식: 전화/방문/온라인' },
   { key: 'first_inquiry_date', label: '최초 문의일', pii: false, hint: '없으면 이력의 가장 이른 날짜로 추정' },
   { key: 'first_counselor', label: '최초 상담원', pii: false, hint: '내부 직원' },
   { key: 'inquiry_summary', label: '상담 내용(혼합)', pii: false, hint: '질문/안내를 자동 분리' },
@@ -47,6 +47,7 @@ export const FIELDS: FieldDef[] = [
   { key: 'recontact_round', label: '재컨택 구분', pii: false, hint: '구분별 결과 분석(1차/2차 등이면 재컨택일과 묶어 차수로도 사용)' },
   { key: 'recontact_out', label: '재컨택 발신(반영)', pii: false, hint: '우리가 건 재컨택 — 재컨택으로 집계' },
   { key: 'recontact_in', label: '재컨택 수신(재상담, 미반영)', pii: false, hint: '고객이 다시 건 상담 — 재컨택으로 세지 않음' },
+  { key: 'register_type', label: '등록 구분', pii: false, hint: '등록한 방식: 전화/방문/온라인 — 값이 있으면 등록' },
   { key: 'register_date', label: '최신 등록일', pii: false, hint: '등록한 날' },
   { key: 'cancel_date', label: '최초 취소 시점', pii: false, hint: '취소·환불한 날' },
   { key: 'course', label: '코스픽(기본/표준/밀착)', pii: false, hint: '코스별 분석' },

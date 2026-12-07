@@ -183,7 +183,8 @@ describe('재컨택 이력 누적(시트에서 재컨택일을 덮어써도)', (
     // 재컨택 금지(재컨택 구분 '재컨택 거부')는 재컨택 건수가 아니라 금지로 처리되고 대상에서 제외
     const f = followUps(ctx, '2026-12-07');
     expect(f.some(c => c.dnc)).toBe(false);
-    expect(f.find(c => c.round === 3)!.lastRecontact!.outcome).toBe('방문·방문예약');
+    const { recontactStatus } = await import('../lib/engine/recontact');
+    expect([...recontactStatus(ctx).values()].find(v => v.rounds === 3)!.last!.outcome).toBe('방문·방문예약');
     const w = weekly(ctx, '2026-12-03');
     expect(w.recontact.events).toBe(2); // 12/1, 12/5
   });
@@ -210,5 +211,25 @@ describe('원장 보고서', () => {
     const html = mdToHtml(md, 't');
     expect(html).toContain('<ol>');
     expect(html).not.toContain('<script');
+  });
+});
+
+describe('업로드 삭제 시 기록 없는 고객 정리', () => {
+  it('상담 기록이 없는 고객도 함께 지워지고 재컨택 금지 고객은 남는다', async () => {
+    const T = await createTeam('삭제 테스트');
+    const U = await createUser(T, 'del@test.local', '관리자', 'admin', 'Passw0rd!!');
+    const t = await load('sample_5_template_week2.xlsx');
+    const r = await importRows(T, U, t.rows, autoMap(t.rows, t.header).mapping, '2026-12-07', 'xlsx');
+    const D2 = await import('../lib/server/db').then(m => m.db());
+    // 기록 없는 고객 1명 추가(연락처만)
+    const t2 = await (await import('../lib/engine/parse')).parseInput({ text: '상담번호\t이름\t학생번호\nT-009\t가가가\t010-0000-9999' });
+    await importRows(T, U, t2.rows, autoMap(t2.rows, t2.header).mapping, '2026-12-07', 'tsv');
+    const before = Number((await D2.get<{ n: number }>('SELECT COUNT(*) AS n FROM customers WHERE team_id = ?', T))!.n);
+    expect(before).toBe(5);
+    for (const u of await D2.all<{ id: number }>('SELECT id FROM uploads WHERE team_id = ?', T)) await deleteUpload(T, Number(u.id), U);
+    const left = await D2.all<{ dnc: number }>('SELECT dnc FROM customers WHERE team_id = ?', T);
+    expect(left).toHaveLength(1);           // 재컨택 금지 1명만 보호 목록으로 남음
+    expect(Number(left[0].dnc)).toBe(1);
+    expect(r.verification.ok).toBe(true);
   });
 });

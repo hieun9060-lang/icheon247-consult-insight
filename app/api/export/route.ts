@@ -35,7 +35,7 @@ export async function GET(req: Request) {
       case 'cumulative-csv': {
         const c = cumulative(ctx);
         const rows: (string | number)[][] = [['구분', '값', '고객', '방문예약', '방문', '접수', '등록', '환불', '등록률']];
-        for (const [g, list] of [['접수경로', c.byChannel], ['코스픽', c.byCourse], ['재컨택구분', c.byRecontactKind], ['계열·반', c.byTrack], ['학력', c.bySchoolType], ['성별', c.byGender]] as const)
+        for (const [g, list] of [['접수경로', c.byChannel], ['코스픽', c.byCourse], ['등록구분', c.byRegType], ['재컨택구분', c.byRecontactKind], ['계열·반', c.byTrack], ['학력', c.bySchoolType], ['성별', c.byGender]] as const)
           for (const b of list) rows.push([g, b.key, b.customers, b.visitBooked, b.visited, b.applied, b.registered, b.refunded, fmtRate(b.regRate)]);
         return file(toCsv(rows), `누적현황_${todayKST()}.csv`, 'text/csv');
       }

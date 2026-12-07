@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS customers (
   track TEXT, gender TEXT, school_type TEXT, grade TEXT, channel TEXT, first_counselor TEXT, assignee TEXT,
   first_inquiry_date TEXT, first_inquiry_estimated INTEGER NOT NULL DEFAULT 1, last_activity_date TEXT,
   current_status TEXT NOT NULL DEFAULT 'note', current_status_raw TEXT, status_date TEXT,
-  dnc INTEGER NOT NULL DEFAULT 0, dnc_since TEXT, next_contact_date TEXT, recontact1 TEXT, recontact2 TEXT, recontact3 TEXT, course TEXT, recontact_kind TEXT, created_upload BIGINT, last_upload_id BIGINT, last_row INTEGER,
+  dnc INTEGER NOT NULL DEFAULT 0, dnc_since TEXT, next_contact_date TEXT, recontact1 TEXT, recontact2 TEXT, recontact3 TEXT, course TEXT, recontact_kind TEXT, reg_type TEXT, created_upload BIGINT, last_upload_id BIGINT, last_row INTEGER,
   updated_at TEXT NOT NULL, UNIQUE(team_id, pseudo)
 );
 CREATE TABLE IF NOT EXISTS identifiers (
@@ -95,7 +95,7 @@ async function makeSqlite(file: string): Promise<Db> {
   const raw = new DatabaseSync(file);
   raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   raw.exec(schema('sqlite'));
-  for (const col of ['next_contact_date', 'recontact1', 'recontact2', 'recontact3', 'course', 'recontact_kind']) { try { raw.exec(`ALTER TABLE customers ADD COLUMN ${col} TEXT`); } catch { /* 이미 있음 */ } }
+  for (const col of ['next_contact_date', 'recontact1', 'recontact2', 'recontact3', 'course', 'recontact_kind', 'reg_type']) { try { raw.exec(`ALTER TABLE customers ADD COLUMN ${col} TEXT`); } catch { /* 이미 있음 */ } }
   try { raw.exec('ALTER TABLE guides ADD COLUMN checks TEXT'); } catch { /* 이미 있음 */ }
   let chain: Promise<unknown> = Promise.resolve(); // 단일 연결 트랜잭션 직렬화
   const base = (): Db => ({
@@ -127,7 +127,7 @@ async function makePg(rawUrl: string): Promise<Db> {
   types.setTypeParser(20, v => Number(v)); // BIGINT(COUNT 등) → number
   const pool = new Pool({ connectionString: url, max: Number(process.env.PG_POOL_MAX || 3), ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: false } });
   await pool.query(schema('pg'));
-  await pool.query(['next_contact_date', 'recontact1', 'recontact2', 'recontact3', 'course', 'recontact_kind'].map(c => `ALTER TABLE customers ADD COLUMN IF NOT EXISTS ${c} TEXT;`).join('\n') + '\nALTER TABLE guides ADD COLUMN IF NOT EXISTS checks TEXT;');
+  await pool.query(['next_contact_date', 'recontact1', 'recontact2', 'recontact3', 'course', 'recontact_kind', 'reg_type'].map(c => `ALTER TABLE customers ADD COLUMN IF NOT EXISTS ${c} TEXT;`).join('\n') + '\nALTER TABLE guides ADD COLUMN IF NOT EXISTS checks TEXT;');
   // Supabase 등은 public 스키마를 공개 API(anon 키)로 노출할 수 있으므로 모든 테이블에 RLS 를 켜서 차단한다.
   // 앱은 테이블 소유자(서버 전용 DATABASE_URL)로 접속하므로 영향 없음.
   await pool.query(['teams','users','sessions','uploads','customers','identifiers','activities','status_history','meetings','guides','actions','report_notes','audit']

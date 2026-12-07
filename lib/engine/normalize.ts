@@ -44,7 +44,7 @@ export interface NormActivity {
   text: string; segments: Segment[]; hash: string;
 }
 export interface NormRecord {
-  rowIndex: number; course: string; recontactKind: string;
+  rowIndex: number; course: string; registerType: string; recontactKind: string;
   identKeys: string[];           // HMAC(연락처/고객번호)
   track: string; gender: string; schoolType: string; grade: string; channel: string;
   firstCounselor: string; assignee: string;
@@ -150,7 +150,9 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   }
   // 등록일·취소 시점
   const rgd = get('register_date') ? parseDate(get('register_date'), opts.ref) : null;
-  if (rgd) addAct({ date: rgd.date, dateInferred: rgd.inferred, future: rgd.future, staff: '', type: 'registered', source: 'status', text: '등록' });
+  const regType = get('register_type').replace(/^[·\-]$/, '');
+  if (rgd || regType) addAct({ date: rgd?.date ?? null, dateInferred: !!rgd?.inferred, future: !!rgd?.future, staff: '', type: 'registered', source: 'status', text: regType ? `등록(${regType})` : '등록' });
+  if (regType && !rgd) warnings.push('등록 구분은 있는데 최신 등록일이 없음(등록 날짜 불명)');
   const cnd = get('cancel_date') ? parseDate(get('cancel_date'), opts.ref) : null;
   if (cnd) addAct({ date: cnd.date, dateInferred: cnd.inferred, future: cnd.future, staff: '', type: 'refunded', source: 'status', text: '취소·환불' });
 
@@ -190,7 +192,8 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
     if (!activities.some(a => a.hash === hash)) activities.unshift({ date: firstInquiryDate, dateInferred: firstInquiryEstimated, future: false, staff: get('first_counselor'), type: 'inquiry', source: 'summary', text, segments: segs, hash });
   }
 
-  const statusRaw = get('status');
+  // 상태 칸이 없는 마스터 시트 형식: 취소 시점 > 등록(등록 구분·등록일) > 방문일 순으로 현재 상태를 만든다
+  const statusRaw = get('status') || (mapping.includes('status') ? '' : cnd ? '취소' : (regType || rgd) ? (regType ? `등록(${regType})` : '등록') : vd ? '방문' : '');
   const st = statusType(statusRaw);
   const sd0 = get('status_date') ? parseDate(get('status_date'), opts.ref) : null;
   // 상태 일자 칸이 없으면 등록은 최신 등록일, 취소·환불은 최초 취소 시점, 방문은 방문일을 상태 일자로 사용
@@ -216,7 +219,7 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   if (rcRaw && !rc) warnings.push(`재컨택 예정일 "${rcRaw}" 을(를) 날짜로 읽지 못함`);
 
   return {
-    rowIndex, identKeys,
+    rowIndex, identKeys, registerType: regType,
     track: get('track'), course: get('course'), recontactKind: get('recontact_round'), gender: get('gender'), schoolType: get('school_type'), grade: get('grade'),
     channel: get('channel').replace(/^[·\-]$/, ''),
     firstCounselor: get('first_counselor'), assignee: get('assignee'),

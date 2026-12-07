@@ -78,7 +78,7 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   const overdue = fu.filter(x => x.due === 'overdue').length;
   const stale = fu.filter(x => (x.idleDays ?? 0) >= 14).length;
   if (overdue || stale) issues.push({ title: '연락이 밀린 고객', detail: `재컨택 예정일 지남 ${overdue}명 · 2주 이상 연락 없음 ${stale}명`, action: '다음 상담 대상 목록 기준으로 담당자별 배분 후 이번 주 안에 연락' });
-  if (c.unknownChannel / Math.max(1, c.customers) > 0.3) issues.push({ title: '데이터 품질: 상담 구분(접수 경로) 미기재', detail: `전체 ${c.customers}명 중 ${c.unknownChannel}명`, action: '상담 시트 상담 구분 칸 필수 입력(경로별 마케팅 효과 판단에 필요)' });
+  if (c.unknownChannel / Math.max(1, c.customers) > 0.3) issues.push({ title: '데이터 품질: 상담 구분 미기재', detail: `전체 ${c.customers}명 중 ${c.unknownChannel}명`, action: '상담 시트 상담 구분(전화·방문·온라인) 칸 필수 입력' });
 
   const L: string[] = [];
   L.push(`# 이투스247 이천기숙학원 상담 주간 보고`, '');
@@ -102,7 +102,8 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   L.push(`- 이번 주 신규 문의 ${c1.n}명 → 현재까지 방문(예약 포함) ${pctTxt(c1.visit, c1.n)} · 등록 ${pctTxt(c1.reg, c1.n)}`);
   L.push(`- 최근 4주 신규 문의 ${c4.n}명 → 방문(예약 포함) ${pctTxt(c4.visit, c4.n)} · 등록 ${pctTxt(c4.reg, c4.n)} (그 전 4주: 방문 ${pctTxt(c4p.visit, c4p.n)} · 등록 ${pctTxt(c4p.reg, c4p.n)})`);
   L.push(`- 누적: 문의 ${c.funnel[0].n} → 방문 예약 ${c.funnel[1].n} → 방문 ${c.funnel[2].n} → 접수 ${c.funnel[3].n} → 등록 ${c.funnel[4].n} (문의 대비 등록 ${pctTxt(c.funnel[4].n, c.funnel[0].n)}) · 환불·취소 ${c.refunded}`);
-  if (w.channels.length) L.push(`- 이번 주 신규 문의 경로: ${w.channels.map(x => `${x.key} ${x.n}`).join(', ')}`);
+  if (c.byRegType.some(b => b.key !== '불명')) L.push(`- 누적 등록 구분: ${c.byRegType.filter(b => b.key !== '불명').map(b => `${b.key} ${b.registered}명`).join(', ')}`);
+  if (w.channels.length) L.push(`- 이번 주 신규 문의 상담 구분: ${w.channels.map(x => `${x.key} ${x.n}`).join(', ')}`);
   L.push('');
   if (notes.highlights) L.push('**팀 코멘트**', '', notes.highlights, '');
 
@@ -190,7 +191,7 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
 
   // 부록
   L.push('## 부록 A. 누적 세부', '');
-  L.push('### 상담 구분(접수 경로)별', '', '| 경로 | 고객 | 방문 | 등록 | 등록률 |', '|---|---:|---:|---:|---|');
+  L.push('### 상담 구분(전화·방문·온라인)별', '', '| 상담 구분 | 고객 | 방문 | 등록 | 등록률 |', '|---|---:|---:|---:|---|');
   for (const b of c.byChannel) L.push(`| ${b.key} | ${b.customers} | ${b.visited} | ${b.registered} | ${fmtRate(b.regRate)} |`);
   if (c.byCourse.some(b => b.key !== '불명')) { L.push('', '### 코스픽별', '', '| 코스 | 고객 | 방문 | 등록 | 환불·취소 |', '|---|---:|---:|---:|---:|'); for (const b of c.byCourse) L.push(`| ${b.key} | ${b.customers} | ${b.visited} | ${b.registered} | ${b.refunded} |`); }
   L.push('', '### 질문 주제별 등록률', '', '| 주제 | 물어본 고객 | 등록률 |', '|---|---:|---|');

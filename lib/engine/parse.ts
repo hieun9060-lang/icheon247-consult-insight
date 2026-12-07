@@ -104,7 +104,7 @@ const HEADER_KEYWORDS: [RegExp, FieldKey][] = [
 
 // 학원 마스터 상담 시트(상담번호~최초 취소 시점) 열 이름 — 정확히 일치하면 이것이 우선. 'ignore' 는 개인정보·건강·성적·주소 등 분석에 쓰지 않는 열
 const EXACT: Record<string, FieldKey> = {
-  상담번호: 'customer_id', 등록번호: 'ignore', 상담일: 'first_inquiry_date', 상담구분: 'channel', 등록구분: 'status', 방문일: 'visit_date', 반: 'track', 이름: 'student_name',
+  상담번호: 'customer_id', 등록번호: 'ignore', 상담일: 'first_inquiry_date', 상담구분: 'channel', 등록구분: 'register_type', 방문일: 'visit_date', 반: 'track', 이름: 'student_name',
   잔액문자: 'ignore', 표준완납: 'ignore', 사용X: 'ignore', 성별: 'gender', 학교: 'school', 생년월일: 'birth', 학생번호: 'student_phone',
   대표보호자이름: 'parent_name', 대표보호자번호: 'parent_phone', 보호자이름: 'parent_name', 보호자번호: 'parent_phone', 현금영수증: 'ignore',
   상담자: 'first_counselor', 전화상담내용: 'inquiry_summary', 방문상담자: 'visit_counselor', 방문상담내용: 'visit_summary',
