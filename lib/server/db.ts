@@ -153,7 +153,7 @@ export async function audit(teamId: number | null, userId: number | null, action
 }
 
 export function requireSecret(name: 'HMAC_SECRET'): string {
-  const v = process.env[name];
+  const v = process.env[name]?.trim(); // 붙여넣을 때 딸려 온 줄바꿈·공백 무시
   if (v && v.length >= 32) return v;
   if (process.env.NODE_ENV === 'production') throw new Error(`${name} 환경변수(32자 이상)가 필요합니다`);
   return 'dev-only-insecure-secret-change-me-0000000000';

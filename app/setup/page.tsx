@@ -9,9 +9,9 @@ async function noUsers() { const r = await (await db()).get<{ n: number }>('SELE
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 async function setup(fd: FormData) {
   'use server';
-  const tok = process.env.SETUP_TOKEN || process.env.HMAC_SECRET || '';
+  const tok = (process.env.SETUP_TOKEN || process.env.HMAC_SECRET || '').trim();
   if (!(await noUsers())) redirect('/login');
-  if (tok.length < 16 || !same(String(fd.get('token') ?? ''), tok)) redirect('/setup?e=' + encodeURIComponent('설치 토큰이 맞지 않습니다'));
+  if (tok.length < 16 || !same(String(fd.get('token') ?? '').trim(), tok)) redirect('/setup?e=' + encodeURIComponent('설치 토큰이 맞지 않습니다'));
   const pw = String(fd.get('password') ?? ''); const err = validatePassword(pw);
   if (err) redirect('/setup?e=' + encodeURIComponent(err));
   const team = await createTeam(String(fd.get('team') || '이투스247 이천기숙학원 상담팀').slice(0, 60));
@@ -21,7 +21,7 @@ async function setup(fd: FormData) {
 export default async function Setup({ searchParams }: { searchParams: Promise<{ e?: string }> }) {
   if (!(await noUsers())) redirect('/login');
   const { e } = await searchParams;
-  const ready = (process.env.SETUP_TOKEN || process.env.HMAC_SECRET || '').length >= 16;
+  const ready = (process.env.SETUP_TOKEN || process.env.HMAC_SECRET || '').trim().length >= 16;
   return (
     <div className="login card">
       <h1>첫 관리자 설정</h1>
