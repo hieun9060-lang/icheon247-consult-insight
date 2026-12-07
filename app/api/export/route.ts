@@ -2,8 +2,8 @@ import { requireUser, HttpError } from '../../../lib/server/auth';
 import { loadCtx } from '../../../lib/server/store';
 import { directorReport, toCsv, mdToHtml, fmtRate } from '../../../lib/engine/report';
 import { weeklySeries, cumulative, followUps } from '../../../lib/engine/analyze';
-import { listGuides, listActions } from '../../../lib/server/guides';
-import { todayKST } from '../../../lib/engine/dates';
+import { listGuides, listActions, getReportNotes } from '../../../lib/server/guides';
+import { todayKST, weekStart } from '../../../lib/engine/dates';
 import { audit, db } from '../../../lib/server/db';
 import { ACT_LABEL } from '../../../lib/engine/normalize';
 
@@ -21,8 +21,11 @@ export async function GET(req: Request) {
     const ctx = await loadCtx(u.teamId);
     audit(u.teamId, u.id, 'export', { kind, date });
     switch (kind) {
-      case 'report-md': return file(directorReport(ctx, date, await listGuides(u.teamId)).markdown, `원장보고서_${date}.md`, 'text/markdown');
-      case 'report-html': return file(mdToHtml(directorReport(ctx, date, await listGuides(u.teamId)).markdown, `원장보고서 ${date}`), `원장보고서_${date}.html`, 'text/html');
+      case 'report-md': case 'report-html': {
+        const acts = (await listActions(u.teamId)).map(a => ({ title: String(a.title), owner: a.owner as string, due: a.due as string, status: String(a.status) }));
+        const md = directorReport(ctx, date, await listGuides(u.teamId), true, await getReportNotes(u.teamId, weekStart(date)), acts, todayKST()).markdown;
+        return kind === 'report-md' ? file(md, `원장보고서_${date}.md`, 'text/markdown') : file(mdToHtml(md, `원장보고서 ${date}`), `원장보고서_${date}.html`, 'text/html');
+      }
       case 'weekly-csv': {
         const s = weeklySeries(ctx, date, 12);
         return file(toCsv([['주차', '신규문의', '신규(추정)', '상담고객', '상담기록', '부재', '재컨택', '재컨택예정', '방문예약', '방문', '접수', '등록', '환불', '보류'],

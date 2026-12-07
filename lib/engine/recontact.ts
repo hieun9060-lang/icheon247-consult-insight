@@ -80,7 +80,7 @@ export function recontactAnalysis(ctx: Ctx, from?: string, to?: string) {
 
   const recontacted = new Set(all.map(e => e.customerId));
   const comp = new Map<string, number>();
-  for (const e of all) if (e.outcome === '타학원') { const c = competitorOf(e.raw) ?? '이름 없음'; comp.set(c, (comp.get(c) ?? 0) + 1); }
+  for (const e of all) if (e.outcome === '타학원') { const c = competitorOf(e.raw) ?? '학원명 미기재'; comp.set(c, (comp.get(c) ?? 0) + 1); }
   // 마지막 재컨택 결과(고객별 최신) — 지금 어디에 머물러 있는지
   const latest = [...evMap.values()].map(evs => evs.filter(e => inRange(e.date)).at(-1)).filter((e): e is RcEvent => !!e);
   const notRc = ctx.customers.filter(c => !evMap.has(c.id));

@@ -188,3 +188,27 @@ describe('재컨택 이력 누적(시트에서 재컨택일을 덮어써도)', (
     expect(w.recontact.events).toBe(2); // 12/1, 12/5
   });
 });
+
+describe('원장 보고서', () => {
+  it('주요 실적·소비자 변화·대표 질문·재컨택·개선 필요사항·대응방향이 들어간다', async () => {
+    const { directorReport, mdToHtml } = await import('../lib/engine/report');
+    const T = await createTeam('보고서 테스트');
+    const U = await createUser(T, 'rp@test.local', '관리자', 'admin', 'Passw0rd!!');
+    for (const f of ['sample_1_headerless.tsv', 'sample_2_update.xlsx']) {
+      const t = await load(f); await importRows(T, U, t.rows, autoMap(t.rows, t.header).mapping, '2026-12-06', 'x');
+    }
+    const ctx = await loadCtx(T);
+    const r = directorReport(ctx, '2026-12-03', [], true, { highlights: '설명회 효과 확인', plans: '성적 발표 직후 재컨택 집중' }, [{ title: '응대 가이드 정비', owner: '상담일', due: '2026-12-10', status: 'todo' }], '2026-12-07');
+    const md = r.markdown;
+    for (const h of ['## 1. 주요 실적', '## 2. 주요 소비자 변화', '## 3. 이번 주 소비자가 한 질문', '## 4. 재컨택 결과', '## 5. 개선 필요사항', '## 6. 향후 대응방향', '직전 4주 평균', '방문 전환', '설명회 효과 확인', '성적 발표 직후 재컨택 집중', '응대 가이드 정비'])
+      expect(md).toContain(h);
+    expect(r.questions.topics.length).toBeGreaterThan(2);
+    expect(r.questions.topics[0].samples.length).toBeGreaterThan(0);
+    expect(md).toMatch(/  - "[^"]+"/); // 대표 질문 원문
+    expect(r.issues.length).toBeGreaterThan(0);
+    expect(md).not.toMatch(/010-0000-\d{4}/);
+    const html = mdToHtml(md, 't');
+    expect(html).toContain('<ol>');
+    expect(html).not.toContain('<script');
+  });
+});

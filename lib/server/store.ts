@@ -248,7 +248,7 @@ export async function purgeAllTeams() {
 
 export async function deleteAllTeamData(teamId: number, userId: number) {
   return (await db()).tx(async d => {
-    for (const t of ['activities', 'status_history', 'identifiers', 'customers', 'uploads', 'guides', 'actions', 'meetings']) await d.run(`DELETE FROM ${t} WHERE team_id = ?`, teamId);
+    for (const t of ['activities', 'status_history', 'identifiers', 'customers', 'uploads', 'guides', 'actions', 'meetings', 'report_notes']) await d.run(`DELETE FROM ${t} WHERE team_id = ?`, teamId);
     await audit(teamId, userId, 'delete_all', undefined, d);
   });
 }

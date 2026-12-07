@@ -1,67 +1,198 @@
-import { weekly, cumulative, insights, Ctx, MIN_N } from './analyze';
+import { weekly, weeklySeries, cumulative, insights, followUps, Ctx, MIN_N } from './analyze';
+import { recontactAnalysis, OUTCOMES } from './recontact';
+import { conceptsIn } from './text';
+import { DEFAULT_CONCEPTS } from './lexicon';
+import { addDays } from './dates';
 
 type Rate = { num: number; den: number; pct: number | null; small: boolean };
 export const fmtRate = (r: Rate) => (r.den === 0 ? '불명(n=0)' : `${r.pct}% (${r.num}/${r.den})${r.small ? ' ⚠표본 부족' : ''}`);
 const sign = (n: number) => (n > 0 ? `+${n}` : `${n}`);
 
 export interface GuideRow { concept: string; question: string; answer: string }
+export interface ReportNotes { highlights?: string; improvements?: string; plans?: string; updatedBy?: string; updatedAt?: string }
+export interface ActionRow { title: string; owner?: string | null; due?: string | null; status: string }
 
-export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [], withEvidence = true) {
+const pct = (n: number, d: number) => (d ? Math.round((n / d) * 1000) / 10 : null);
+const pctTxt = (n: number, d: number) => (d ? `${pct(n, d)}% (${n}/${d})` : '불명(n=0)');
+const arrow = (d: number) => (d > 0 ? `▲${d}` : d < 0 ? `▼${-d}` : '–');
+
+/** 해당 주에 소비자가 직접 한 질문을 주제별로 추림(중복 제거, 구체적인 문장 우선) */
+export function weekQuestions(ctx: Ctx, from: string, to: string, perTopic = 3) {
+  const concepts = ctx.concepts ?? DEFAULT_CONCEPTS;
+  const byTopic = new Map<string, Map<string, { text: string; customers: Set<number> }>>();
+  const unclassified = new Map<string, { text: string; customers: Set<number> }>();
+  for (const a of ctx.activities) {
+    if (!a.date || a.date < from || a.date > to) continue;
+    for (const sg of a.segments) {
+      if (sg.role !== 'question') continue;
+      const text = sg.text.replace(/\s*(문의|문의함|문의하심|여부)\s*$/, '').trim();
+      if (text.length < 3) continue;
+      const key = text.replace(/\s/g, '');
+      const cs = conceptsIn(sg.text, concepts);
+      const targets = cs.length ? cs.map(c => byTopic.get(c) ?? byTopic.set(c, new Map()).get(c)!) : [unclassified];
+      for (const m of targets) { const e = m.get(key) ?? { text, customers: new Set<number>() }; e.customers.add(a.customerId); m.set(key, e); }
+    }
+  }
+  const pick = (m: Map<string, { text: string; customers: Set<number> }>) =>
+    [...m.values()].sort((x, y) => y.customers.size - x.customers.size || y.text.length - x.text.length).slice(0, perTopic).map(e => ({ text: e.text, customers: e.customers.size }));
+  const topics = [...byTopic.entries()].map(([id, m]) => ({ id, label: concepts.find(c => c.id === id)?.label ?? id, customers: new Set([...m.values()].flatMap(e => [...e.customers])).size, samples: pick(m) }))
+    .sort((x, y) => y.customers - x.customers);
+  return { topics, unclassified: pick(unclassified) };
+}
+
+export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [], withEvidence = true, notes: ReportNotes = {}, actions: ActionRow[] = [], today?: string) {
   const w = weekly(ctx, anyDate);
   const c = cumulative(ctx);
   const ins = w.insights;
   const all = insights(ctx);
+  const series = weeklySeries(ctx, w.weekStart, 5);
+  const prev4 = series.slice(0, 4);
+  const avg4 = (k: keyof typeof w.current) => Math.round((prev4.reduce((s, x) => s + (x as unknown as Record<string, number>)[k], 0) / 4) * 10) / 10;
+  const prevIns = insights({ ...ctx, activities: ctx.activities.filter(a => a.date && a.date >= addDays(w.weekStart, -7) && a.date <= addDays(w.weekStart, -1)) });
+  const prevRc = recontactAnalysis(ctx, addDays(w.weekStart, -7), addDays(w.weekStart, -1));
+  const wq = weekQuestions(ctx, w.weekStart, w.weekEnd);
+  const fu = followUps(ctx, today ?? w.weekEnd);
+  const cur = w.current, prv = w.previous;
+
+  // ---------- 자동 진단(개선 필요사항 / 대응 방향 초안) ----------
+  const issues: { title: string; detail: string; action: string }[] = [];
+  const gapTopics = ins.questionConcepts.filter(q => q.gap && q.customers >= 2);
+  if (gapTopics.length) issues.push({ title: '질문은 많은데 안내 기록이 부족한 주제', detail: gapTopics.map(q => `${q.label}(${q.customers}명 질문, 안내 ${q.guidanceMentions}회)`).join(', '),
+    action: `상담팀 회의에서 ${gapTopics.map(q => q.label).join('·')} 표준 답변을 정해 응대 가이드에 등록하고, 홈페이지 FAQ·블로그 콘텐츠로 선제 안내` });
+  const noGuide = ins.questionConcepts.slice(0, 5).filter(q => !guides.some(g => g.concept === q.id));
+  if (noGuide.length) issues.push({ title: '많이 묻는 주제 중 팀 합의 답변이 없는 것', detail: noGuide.map(q => q.label).join(', '), action: '응대 가이드에 답변을 작성해 상담원 간 안내 내용을 통일' });
+  if (cur.activeCustomers >= 5 && cur.no_answer / cur.activeCustomers >= 0.3) issues.push({ title: '부재 비율이 높음', detail: `이번 주 상담 고객 ${cur.activeCustomers}명 중 부재 ${cur.no_answer}명(${pct(cur.no_answer, cur.activeCustomers)}%)`,
+    action: '통화 시간대를 오후·저녁으로 분산하고, 부재 시 문자(방문 예약 링크) 후속 안내' });
+  const coh = (() => { const ids = new Set(ctx.customers.filter(x => x.firstInquiryDate && x.firstInquiryDate >= addDays(w.weekStart, -21) && x.firstInquiryDate <= w.weekEnd).map(x => x.id)); const v = new Set(ctx.activities.filter(a => ids.has(a.customerId) && (a.type === 'visit_booked' || a.type === 'visited')).map(a => a.customerId)); return { n: ids.size, v: v.size }; })();
+  if (coh.n >= 10 && coh.v / coh.n < 0.25) issues.push({ title: '문의 대비 방문 전환이 낮음', detail: `최근 4주 신규 문의 ${coh.n}명 중 방문(예약 포함) ${coh.v}명(${pct(coh.v, coh.n)}%)`,
+    action: '첫 상담 마무리에서 방문상담 날짜를 바로 잡도록 스크립트 보강, 방문 예약자 대상 전일 확인 연락' });
+  const rcTa = w.recontact.outcomes.find(o => o.key === '타학원')?.n ?? 0;
+  if (rcTa > 0) issues.push({ title: '재컨택 중 타학원 이탈 발생', detail: `이번 주 ${rcTa}건${w.recontact.competitors.length ? ` (${w.recontact.competitors.map(x => x.key).join(', ')})` : ''}`,
+    action: '이탈 학원과의 차이(관리·시설·코스픽·수강료) 비교 자료를 상담 자료에 추가하고, 비교 중 고객에게 우선 재컨택' });
+  const rcScore = w.recontact.outcomes.find(o => o.key === '성적 발표 후')?.n ?? 0;
+  if (rcScore > 0) issues.push({ title: '성적 발표 후 결정하겠다는 고객', detail: `이번 주 ${rcScore}건`, action: '성적 발표 직후 1~2일 안에 재컨택 일정을 잡고, 성적대별 반·코스 안내 자료 준비' });
+  const hold = ins.holdReasons.filter(h => h.customers >= 2);
+  if (hold.length) issues.push({ title: '보류 사유', detail: hold.map(h => `${h.key} ${h.customers}명`).join(', '),
+    action: hold.map(h => h.key === '비용 부담' ? '할인·분납 안내 스크립트 정리' : h.key === '가족 상의' ? '부모 동반 방문상담 제안' : h.key === '타 기숙 비교' ? '비교표 제공' : h.key === '수능 결과 대기' ? '성적 발표 후 재컨택 예약' : '재컨택 일정 지정').join(' · ') });
+  const overdue = fu.filter(x => x.due === 'overdue').length;
+  const stale = fu.filter(x => (x.idleDays ?? 0) >= 14).length;
+  if (overdue || stale) issues.push({ title: '연락이 밀린 고객', detail: `재컨택 예정일 지남 ${overdue}명 · 2주 이상 연락 없음 ${stale}명`, action: '다음 상담 대상 목록 기준으로 담당자별 배분 후 이번 주 안에 연락' });
+  if (c.unknownChannel / Math.max(1, c.customers) > 0.3) issues.push({ title: '데이터 품질: 상담 구분(접수 경로) 미기재', detail: `전체 ${c.customers}명 중 ${c.unknownChannel}명`, action: '상담 시트 상담 구분 칸 필수 입력(경로별 마케팅 효과 판단에 필요)' });
+
   const L: string[] = [];
-  L.push(`# 이투스247 이천기숙학원 상담 인사이트 — 원장 보고`, '');
-  L.push(`- 대상 주차: **${w.label}** (월~일) · 비교: ${w.prevLabel}`);
-  L.push(`- 누적 범위: ${c.range.from ?? '불명'} ~ ${c.range.to ?? '불명'} · 고객 ${c.customers}명 · 상담 기록 ${c.activities}건`, '');
-  L.push('## 1. 이번 주 핵심 수치 (지난주 대비)', '');
-  L.push('| 지표 | 이번 주 | 지난주 | 증감 |', '|---|---:|---:|---:|');
-  const rows: [string, keyof typeof w.current][] = [['신규 문의 고객', 'newInquiries'], ['상담한 고객', 'activeCustomers'], ['상담 기록', 'activities'], ['부재', 'no_answer'], ['재컨택', 'recontact'], ['재컨택 예정(이번 주)', 'recontactDue'], ['방문 예약', 'visit_booked'], ['방문 완료', 'visited'], ['접수', 'applied'], ['등록', 'registered'], ['환불', 'refunded'], ['보류', 'hold']];
-  for (const [l, k] of rows) L.push(`| ${l} | ${w.current[k]} | ${w.previous[k]} | ${sign(w.delta[k])} |`);
-  L.push('', `> 신규 문의 ${w.current.newInquiries}명 중 ${w.current.newInquiriesEstimated}명은 최초 문의일 칸이 없어 첫 상담 기록일로 추정했습니다.`, '');
-  L.push('## 2. 이번 주 고객이 많이 물은 것 (소비자 직접 질문 기준)', '');
-  if (!ins.questionConcepts.length) L.push('- 이번 주 분류된 질문 없음');
-  for (const q of ins.questionConcepts.slice(0, 6)) {
-    L.push(`- **${q.label}** — ${q.customers}명 / ${q.mentions}회${q.gap ? ' · ⚠ 안내 기록 부족' : ''}`);
-    if (withEvidence) for (const e of q.evidence.slice(0, 2)) L.push(`  - 근거: ${e.pseudo} ${e.date ?? ''} "${e.text}"`);
-  }
-  L.push('', `> 질문 ${ins.questionSegments}건 중 ${ins.unclassifiedQuestions}건은 주제 분류 불명.`, '');
-  L.push('## 3. 반응·보류·경쟁·프로모션 (이번 주, 규칙 기반 추정)', '');
-  L.push(`- 반응: 긍정 ${ins.sentiment.positive} · 부정 ${ins.sentiment.negative} · 보류 ${ins.sentiment.hold} · 불명 ${ins.sentiment.unknown} (고객 수)`);
+  L.push(`# 이투스247 이천기숙학원 상담 주간 보고`, '');
+  L.push(`- 대상 주차: **${w.label}** · 비교: 지난주(${w.prevLabel}), 직전 4주 평균`);
+  L.push(`- 자료 범위: ${c.range.from ?? '불명'} ~ ${c.range.to ?? '불명'} · 누적 고객 ${c.customers}명`, '');
+
+  // 1. 주요 실적
+  L.push('## 1. 주요 실적', '');
+  L.push('| 지표 | 이번 주 | 지난주 | 증감 | 직전 4주 평균 |', '|---|---:|---:|---:|---:|');
+  const rows: [string, keyof typeof cur][] = [['신규 문의 고객', 'newInquiries'], ['상담한 고객', 'activeCustomers'], ['방문 예약', 'visit_booked'], ['방문 완료', 'visited'], ['접수', 'applied'], ['등록', 'registered'], ['환불·취소', 'refunded'], ['재컨택', 'recontact'], ['부재', 'no_answer']];
+  for (const [l, k] of rows) L.push(`| ${l} | ${cur[k]} | ${prv[k]} | ${arrow(w.delta[k])} | ${avg4(k)} |`);
+  L.push('');
+  // 전환율은 같은 고객 집단(최초 문의 시점 기준)으로 계산 — 주 단위 건수끼리 나누면 100%를 넘을 수 있음
+  const cohort = (from: string, to: string) => {
+    const ids = new Set(ctx.customers.filter(x => x.firstInquiryDate && x.firstInquiryDate >= from && x.firstInquiryDate <= to).map(x => x.id));
+    const had = (t: string) => new Set(ctx.activities.filter(a => ids.has(a.customerId) && a.type === t).map(a => a.customerId));
+    const v = new Set([...had('visit_booked'), ...had('visited')]);
+    return { n: ids.size, visit: v.size, reg: had('registered').size };
+  };
+  const c1 = cohort(w.weekStart, w.weekEnd), c4 = cohort(addDays(w.weekStart, -21), w.weekEnd), c4p = cohort(addDays(w.weekStart, -28), addDays(w.weekStart, -1));
+  L.push(`- 이번 주 신규 문의 ${c1.n}명 → 현재까지 방문(예약 포함) ${pctTxt(c1.visit, c1.n)} · 등록 ${pctTxt(c1.reg, c1.n)}`);
+  L.push(`- 최근 4주 신규 문의 ${c4.n}명 → 방문(예약 포함) ${pctTxt(c4.visit, c4.n)} · 등록 ${pctTxt(c4.reg, c4.n)} (그 전 4주: 방문 ${pctTxt(c4p.visit, c4p.n)} · 등록 ${pctTxt(c4p.reg, c4p.n)})`);
+  L.push(`- 누적: 문의 ${c.funnel[0].n} → 방문 예약 ${c.funnel[1].n} → 방문 ${c.funnel[2].n} → 접수 ${c.funnel[3].n} → 등록 ${c.funnel[4].n} (문의 대비 등록 ${pctTxt(c.funnel[4].n, c.funnel[0].n)}) · 환불·취소 ${c.refunded}`);
+  if (w.channels.length) L.push(`- 이번 주 신규 문의 경로: ${w.channels.map(x => `${x.key} ${x.n}`).join(', ')}`);
+  L.push('');
+  if (notes.highlights) L.push('**팀 코멘트**', '', notes.highlights, '');
+
+  // 2. 주요 소비자 변화
+  L.push('## 2. 주요 소비자 변화 (지난주 대비)', '');
+  const prevMap = new Map(prevIns.questionConcepts.map(q => [q.id, q.customers]));
+  const changes = ins.questionConcepts.map(q => ({ label: q.label, now: q.customers, before: prevMap.get(q.id) ?? 0 }))
+    .concat(prevIns.questionConcepts.filter(q => !ins.questionConcepts.some(x => x.id === q.id)).map(q => ({ label: q.label, now: 0, before: q.customers })))
+    .sort((a, b) => Math.abs(b.now - b.before) - Math.abs(a.now - a.before));
+  if (changes.length) {
+    L.push('| 관심 주제 | 이번 주 | 지난주 | 변화 |', '|---|---:|---:|---|');
+    for (const x of changes.slice(0, 8)) L.push(`| ${x.label} | ${x.now}명 | ${x.before}명 | ${x.before === 0 && x.now > 0 ? '새로 등장' : arrow(x.now - x.before)} |`);
+    L.push('');
+  } else L.push('- 두 주 모두 분류된 질문 없음', '');
+  const s0 = ins.sentiment, s1 = prevIns.sentiment;
+  L.push(`- 반응(고객 수): 긍정 ${s0.positive}(${arrow(s0.positive - s1.positive)}) · 부정 ${s0.negative}(${arrow(s0.negative - s1.negative)}) · 보류 ${s0.hold}(${arrow(s0.hold - s1.hold)}) · 불명 ${s0.unknown}`);
   L.push(`- 보류 사유: ${ins.holdReasons.map(h => `${h.key} ${h.customers}명`).join(', ') || '없음'}`);
-  L.push(`- 타 기숙·브랜드 비교 언급: ${ins.competitors.map(h => `${h.key} ${h.customers}명`).join(', ') || '없음'}`);
-  L.push(`- 프로모션 언급: ${ins.promotions.map(h => `${h.key} ${h.customers}명`).join(', ') || '없음'}`, '');
-  L.push('## 4. 누적 현황', '');
-  L.push('| 단계 | 고객 수 |', '|---|---:|');
-  for (const f of c.funnel) L.push(`| ${f.label} | ${f.n} |`);
-  L.push(`| 환불 | ${c.refunded} |`, '');
-  L.push(`- 등록 대비 환불률: ${fmtRate(c.refundRate)}`);
-  L.push(`- 접수 경로 불명 고객: ${c.unknownChannel}명 · 최초 문의일 추정 고객: ${c.estimatedFirstInquiry}명 · 재컨택 금지: ${c.dnc}명`, '');
+  L.push(`- 타 기숙·브랜드 비교: ${ins.competitors.map(h => `${h.key} ${h.customers}명`).join(', ') || '없음'} (지난주 ${prevIns.competitors.reduce((s, h) => s + h.customers, 0)}명)`);
+  L.push(`- 할인·프로모션 언급: ${ins.promotions.map(h => `${h.key} ${h.customers}명`).join(', ') || '없음'}`);
+  const st = ins.questionConcepts.reduce((a, q) => ({ s: a.s + q.student, p: a.p + q.parent }), { s: 0, p: 0 });
+  if (st.s + st.p) L.push(`- 질문한 사람: 학생 ${st.s} · 학부모 ${st.p} (화자가 드러난 문장 기준)`);
+  L.push('');
+
+  // 3. 이번 주 소비자 질문
+  L.push('## 3. 이번 주 소비자가 한 질문 (주제별 대표 질문)', '');
+  if (!wq.topics.length && !wq.unclassified.length) L.push('- 이번 주 기록된 고객 질문 없음');
+  for (const t of wq.topics.slice(0, 6)) {
+    const g = guides.find(x => x.concept === t.id);
+    L.push(`- **${t.label}** (${t.customers}명)${g ? '' : ' · 팀 답변 미등록'}`);
+    for (const q of t.samples) L.push(`  - "${q.text}"${q.customers > 1 ? ` — ${q.customers}명` : ''}`);
+  }
+  if (wq.unclassified.length) { L.push(`- **기타 질문**`); for (const q of wq.unclassified) L.push(`  - "${q.text}"`); }
+  L.push('', `> 질문 ${ins.questionSegments}건(주제 불명 ${ins.unclassifiedQuestions}건). 문장은 개인정보를 가린 원문입니다.`, '');
+
+  // 4. 재컨택 결과
+  L.push('## 4. 재컨택 결과', '');
+  const wr = w.recontact;
+  if (wr.recorded) {
+    L.push(`- 이번 주 ${wr.events}건(고객 ${wr.customers}명) · 지난주 ${prevRc.events}건`);
+    L.push('', '| 결과 | 이번 주 | 지난주 |', '|---|---:|---:|');
+    for (const o of OUTCOMES) { const a = wr.outcomes.find(x => x.key === o)?.n ?? 0, b = prevRc.outcomes.find(x => x.key === o)?.n ?? 0; if (a || b) L.push(`| ${o} | ${a} | ${b} |`); }
+    if (wr.competitors.length) L.push('', `- 타학원: ${wr.competitors.map(x => `${x.key} ${x.n}`).join(', ')}`);
+  } else L.push('- 이번 주 재컨택 기록 없음');
   const rc = c.recontact;
   if (rc.recorded) {
-    L.push('### 재컨택 결과 (누적)', '', `- 재컨택 ${rc.events}건 · 고객 ${rc.customers}명 · 재컨택한 고객 등록률 ${fmtRate(rc.regRecontacted)} / 재컨택 없는 고객 ${fmtRate(rc.regNotRecontacted)}`);
-    L.push(`- 결과: ${rc.outcomes.map(o => `${o.key} ${o.n}`).join(', ')}`);
-    if (rc.competitors.length) L.push(`- 타학원: ${rc.competitors.map(x => `${x.key} ${x.n}`).join(', ')}`);
+    L.push('', `- 누적: 재컨택 ${rc.events}건 · 고객 ${rc.customers}명 · 재컨택한 고객 등록률 ${fmtRate(rc.regRecontacted)} / 재컨택 없는 고객 ${fmtRate(rc.regNotRecontacted)}`);
     L.push('', '| 차수 | 고객 | 이후 방문 | 이후 등록 | 이후 등록률 |', '|---|---:|---:|---:|---|');
     for (const r of rc.rounds) L.push(`| ${r.round} | ${r.customers} | ${r.visitAfter} | ${r.registeredAfter} | ${fmtRate(r.regRate)} |`);
-    L.push('');
   }
-  const wr = w.recontact;
-  if (wr.recorded) L.splice(L.indexOf('## 4. 누적 현황'), 0, '### 이번 주 재컨택', '', `- ${wr.events}건(고객 ${wr.customers}명): ${wr.outcomes.map(o => `${o.key} ${o.n}`).join(', ')}`, '');
-  L.push('### 접수 경로별 등록률', '', '| 경로 | 고객 | 방문 | 등록 | 등록률 |', '|---|---:|---:|---:|---|');
+  L.push('');
+
+  // 5. 개선 필요사항
+  L.push('## 5. 개선 필요사항', '');
+  if (notes.improvements) L.push(notes.improvements, '');
+  if (issues.length) {
+    if (notes.improvements) L.push('**데이터에서 발견된 항목(자동)**', '');
+    issues.forEach((x, i) => L.push(`${i + 1}. **${x.title}** — ${x.detail}`));
+  } else if (!notes.improvements) L.push('- 이번 주 자동 진단 항목 없음');
+  L.push('');
+
+  // 6. 향후 대응방향
+  L.push('## 6. 향후 대응방향', '');
+  if (notes.plans) L.push(notes.plans, '');
+  if (issues.length) {
+    if (notes.plans) L.push('**제안(자동)**', '');
+    issues.forEach((x, i) => L.push(`${i + 1}. ${x.action}`));
+  }
+  const open = actions.filter(a => a.status !== 'done');
+  if (open.length) {
+    L.push('', '**진행 중인 실행과제**', '', '| 과제 | 담당 | 기한 | 상태 |', '|---|---|---|---|');
+    for (const a of open.slice(0, 10)) L.push(`| ${a.title} | ${a.owner ?? ''} | ${a.due ?? ''} | ${a.status === 'doing' ? '진행' : '할 일'} |`);
+  }
+  L.push('');
+
+  // 부록
+  L.push('## 부록 A. 누적 세부', '');
+  L.push('### 상담 구분(접수 경로)별', '', '| 경로 | 고객 | 방문 | 등록 | 등록률 |', '|---|---:|---:|---:|---|');
   for (const b of c.byChannel) L.push(`| ${b.key} | ${b.customers} | ${b.visited} | ${b.registered} | ${fmtRate(b.regRate)} |`);
-  L.push('', `## 5. 질문 주제별 등록률 (누적)`, '', '| 주제 | 물어본 고객 | 등록률 |', '|---|---:|---|');
+  if (c.byCourse.some(b => b.key !== '불명')) { L.push('', '### 코스픽별', '', '| 코스 | 고객 | 방문 | 등록 | 환불·취소 |', '|---|---:|---:|---:|---:|'); for (const b of c.byCourse) L.push(`| ${b.key} | ${b.customers} | ${b.visited} | ${b.registered} | ${b.refunded} |`); }
+  L.push('', '### 질문 주제별 등록률', '', '| 주제 | 물어본 고객 | 등록률 |', '|---|---:|---|');
   for (const q of all.questionConcepts.slice(0, 10)) L.push(`| ${q.label} | ${q.customers} | ${fmtRate(q.regRate)} |`);
   L.push('', `> 전체 등록률 ${fmtRate(all.overallRegRate)}. 표본 ${MIN_N}명 미만은 해석하지 마세요. 상관관계이며 원인이 아닙니다.`, '');
-  L.push('## 6. AI 검색(AEO) 답변 콘텐츠 후보', '');
+  L.push('## 부록 B. AI 검색(AEO) 답변 콘텐츠 후보', '');
   for (const a of all.aeo.slice(0, 6)) {
     const g = guides.find(x => x.concept === a.concept);
     L.push(`- **${a.faq}** (${a.customers}명)${g ? ' · 팀 답변 있음' : ' · 답변 작성 필요'}`);
     if (withEvidence && a.realPhrasings.length) L.push(`  - 실제 표현: ${a.realPhrasings.slice(0, 3).map(p => `"${p}"`).join(', ')}`);
   }
-  L.push('', '---', '근거 문장은 개인정보를 가린 상태이며, 고객은 가명 ID(C-…)로만 표시됩니다. 분류·감정은 규칙 기반 자동 추정이므로 근거를 함께 확인하세요.');
-  return { markdown: L.join('\n'), weekly: w, cumulative: c, insightsAll: all };
+  L.push('', '---', `데이터 품질: 최초 상담일 추정 ${c.estimatedFirstInquiry}명 · 상담 구분 미기재 ${c.unknownChannel}명 · 재컨택 금지 ${c.dnc}명. 고객은 가명으로만 다루고 문장은 개인정보를 가렸습니다. 분류·반응·자동 진단은 규칙 기반 추정이므로 원문 근거와 함께 판단하세요.`);
+  if (notes.updatedAt) L.push(`팀 코멘트 최종 수정: ${notes.updatedBy ?? ''} ${notes.updatedAt}`);
+  return { markdown: L.join('\n'), weekly: w, cumulative: c, insightsAll: all, issues, questions: wq };
 }
 
 export function toCsv(rows: (string | number | null | undefined)[][]): string {
@@ -74,9 +205,12 @@ export function toCsv(rows: (string | number | null | undefined)[][]): string {
 export function mdToHtml(md: string, title: string): string {
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const inline = (s: string) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-  const out: string[] = []; let table: string[][] | null = null; let list = false;
+  const out: string[] = []; let table: string[][] | null = null; let list = false; let ol = false;
+  const closeOl = () => { if (ol) { out.push('</ol>'); ol = false; } };
   const flushTable = () => { if (!table) return; const [h, , ...b] = table; out.push('<table><thead><tr>' + h.map(c => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>' + b.map(r => '<tr>' + r.map(c => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table>'); table = null; };
   for (const line of md.split('\n')) {
+    if (/^\d+\. /.test(line)) { if (list) { out.push('</ul>'); list = false; } flushTable(); if (!ol) { out.push('<ol>'); ol = true; } out.push(`<li>${inline(line.replace(/^\d+\. /, ''))}</li>`); continue; }
+    closeOl();
     if (line.startsWith('|')) { if (list) { out.push('</ul>'); list = false; } (table ??= []).push(line.split('|').slice(1, -1).map(s => s.trim())); continue; }
     flushTable();
     const m = line.match(/^(#{1,3}) (.*)/);
@@ -87,7 +221,7 @@ export function mdToHtml(md: string, title: string): string {
     else if (line === '---') out.push('<hr>');
     else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
   }
-  flushTable(); if (list) out.push('</ul>');
+  flushTable(); if (list) out.push('</ul>'); closeOl();
   return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>${esc(title)}</title>
 <style>body{font-family:Pretendard,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:860px;margin:32px auto;padding:0 20px;color:#191919;line-height:1.6}
 table{border-collapse:collapse;width:100%;margin:8px 0 16px;font-size:14px}th,td{border-bottom:1px solid #e5e5e5;padding:6px 8px;text-align:left}td:not(:first-child){font-variant-numeric:tabular-nums}

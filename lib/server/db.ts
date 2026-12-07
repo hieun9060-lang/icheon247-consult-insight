@@ -77,6 +77,10 @@ CREATE TABLE IF NOT EXISTS actions (
   id ${ID[k]}, team_id BIGINT NOT NULL, meeting_id BIGINT, title TEXT NOT NULL, owner TEXT, due TEXT,
   status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','doing','done')), created_by BIGINT, updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS report_notes (
+  team_id BIGINT NOT NULL, week_start TEXT NOT NULL, highlights TEXT, improvements TEXT, plans TEXT,
+  updated_by BIGINT, updated_at TEXT NOT NULL, PRIMARY KEY (team_id, week_start)
+);
 CREATE TABLE IF NOT EXISTS audit (
   id ${ID[k]}, team_id BIGINT, user_id BIGINT, action TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
 );`;
@@ -125,7 +129,7 @@ async function makePg(rawUrl: string): Promise<Db> {
   await pool.query(['next_contact_date', 'recontact1', 'recontact2', 'recontact3', 'course', 'recontact_kind'].map(c => `ALTER TABLE customers ADD COLUMN IF NOT EXISTS ${c} TEXT;`).join('\n'));
   // Supabase 등은 public 스키마를 공개 API(anon 키)로 노출할 수 있으므로 모든 테이블에 RLS 를 켜서 차단한다.
   // 앱은 테이블 소유자(서버 전용 DATABASE_URL)로 접속하므로 영향 없음.
-  await pool.query(['teams','users','sessions','uploads','customers','identifiers','activities','status_history','meetings','guides','actions','audit']
+  await pool.query(['teams','users','sessions','uploads','customers','identifiers','activities','status_history','meetings','guides','actions','report_notes','audit']
     .map(t => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`).join('\n'));
   type Q = { query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount: number | null }> };
   const wrap = (c: Q, inTx: boolean): Db => ({
