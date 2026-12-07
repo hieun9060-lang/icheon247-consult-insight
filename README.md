@@ -60,10 +60,10 @@ http 로 내부망 테스트할 때만 `INSECURE_COOKIE=1` (운영은 https 필�
 1. Vercel → Add New → Project → 이 GitHub 저장소 Import (Framework: Next.js 자동 인식, `vercel.json` 에 서울 리전 `icn1`·매일 보존기간 삭제 크론 포함)
 2. Storage(Marketplace)에서 Postgres(Neon 또는 Supabase 등)를 만들어 프로젝트에 연결 → `DATABASE_URL`(또는 `POSTGRES_URL`) 자동 등록. 리전은 서울 또는 가장 가까운 곳으로
 3. Settings → Environment Variables (Production·Preview 모두, 값은 `openssl rand -base64 48` 등으로 생성)
-   - `HMAC_SECRET` (32자 이상, **한 번 정하면 바꾸지 말 것** — 바꾸면 기존 고객과 중복 판별이 끊김)
-   - `SETUP_TOKEN` (16자 이상), `CRON_SECRET` (16자 이상)
+   - `HMAC_SECRET` (필수, 32자 이상 무작위, **한 번 정하면 바꾸지 말 것** — 바꾸면 기존 고객과 중복 판별이 끊김)
+   - 선택: `SETUP_TOKEN`(없으면 /setup 에서 HMAC_SECRET 값을 입력), `CRON_SECRET`(없으면 Vercel Cron 호출만 허용)
    - `ALLOW_EXTERNAL_AI=false` (기본)
-4. Deploy → `https://<프로젝트>.vercel.app/setup` 에서 SETUP_TOKEN 으로 첫 관리자 생성(사용자가 생기면 /setup 은 자동으로 닫힘)
+4. Deploy → `https://<프로젝트>.vercel.app/setup` 에서 SETUP_TOKEN(없으면 HMAC_SECRET 값)으로 첫 관리자 생성(사용자가 생기면 /setup 은 자동으로 닫힘)
 5. 설정 화면에서 팀원 추가(임시 비밀번호 → 첫 로그인 시 변경)
 
 주의
