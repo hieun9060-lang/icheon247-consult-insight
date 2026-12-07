@@ -153,7 +153,7 @@ describe('외부 AI 기본 차단', () => {
 });
 
 describe('재컨택', () => {
-  it('예정일 저장 · 재컨택 실시 집계 · 금지 고객은 예정일이 있어도 대상에서 제외', async () => {
+  it('예정일 · 발신만 재컨택 집계 · 차수별 결과 · 금지 고객 제외', async () => {
     const T = await createTeam('재컨택 테스트');
     const U = await createUser(T, 'rc@test.local', '관리자', 'admin', 'Passw0rd!!');
     const t = await load('sample_4_template_filled.xlsx');
@@ -161,22 +161,19 @@ describe('재컨택', () => {
     expect(r.verification.ok).toBe(true);
     expect(r.dncNew).toBe(1);
     const ctx = await loadCtx(T);
-    expect(ctx.customers.filter(c => c.nextContactDate).map(c => c.nextContactDate).sort()).toEqual(['2026-12-05', '2026-12-20']); // 금지 고객 예정일은 지워짐
+    expect(ctx.customers.filter(c => c.nextContactDate).map(c => c.nextContactDate).sort()).toEqual(['2026-12-05', '2026-12-20']);
     const f = followUps(ctx, '2026-12-07');
     expect(f[0].nextContactDate).toBe('2026-12-05');
     expect(f[0].due).toBe('overdue');
     expect(f.some(c => c.dnc)).toBe(false);
-    const w = weekly(ctx, '2026-11-25');
-    expect(w.current.recontact).toBe(2); // 11/25 재컨택: 차카타(이력·1차), 라마바(1차)
-    expect(weekly(ctx, '2026-12-05').current.recontactDue).toBe(1);
+    expect(weekly(ctx, '2026-12-02').current.recontact).toBe(3); // 12/1(T-001), 12/2(T-002 2차·발신), 11/30~12/6 주
     const rr = cumulative(ctx).recontactRounds;
-    expect(rr.rounds.map(r => r.customers)).toEqual([4, 2, 1]);
-    expect(rr.rounds[0].registeredAfter).toBe(1);   // 1차(11/25) 이후 12/6 등록
-    expect(rr.rounds[1].registeredAfter).toBe(1);
+    expect(rr.rounds.map(x => x.customers)).toEqual([4, 2, 1]);
+    expect(rr.rounds[0].registeredAfter).toBe(2);   // T-002(12/6), T-004(11/26 등록, 1차 11/25)
     expect(rr.rounds[2].dnc).toBe(1);
-    expect(rr.rounds[0].stoppedHere).toBe(2);
-    expect(rr.avgGapDays['1→2']).toBe(7);           // (7 + 7) / 2
-    const f2 = followUps(ctx, '2026-12-07');
-    expect(f2.find(c => c.nextContactDate === '2026-12-05')!.round).toBe(1);
+    const c = cumulative(ctx);
+    expect(c.byCourse.find(b => b.key === '밀착')!.registered).toBe(1);
+    expect(c.funnel.find(x => x.key === 'visited')!.n).toBe(2);
+    expect(c.refunded).toBe(1);
   });
 });

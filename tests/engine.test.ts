@@ -133,8 +133,8 @@ describe('제목 행 인식', () => {
   });
 });
 
-describe('업로드용 양식', () => {
-  it('양식 파일의 제목을 정확히 인식하고 날짜·상태를 읽는다', async () => {
+describe('업로드용 양식(마스터 시트 순서)', () => {
+  it('양식 제목을 정확히 인식하고 방문·재컨택·등록·취소를 읽는다', async () => {
     const fs = await import('node:fs');
     const { parseInput } = await import('../lib/engine/parse');
     const { autoMap } = await import('../lib/engine/mapping');
@@ -142,22 +142,61 @@ describe('업로드용 양식', () => {
     const t = await parseInput({ filename: 'x.xlsx', data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer });
     expect(t.rows).toHaveLength(4);
     const m = autoMap(t.rows, t.header);
-    expect(m.mapping).toEqual(['student_name', 'parent_name', 'student_phone', 'parent_phone', 'first_inquiry_date', 'channel', 'track', 'gender', 'school_type',
-      'consumer_question', 'counselor_guidance', 'first_counselor', 'status', 'status_date', 'recontact_1', 'recontact_2', 'recontact_3', 'recontact_date', 'history', 'assignee']);
+    expect(m.method).toBe('master');
+    expect(m.mapping).toEqual(['customer_id', 'first_inquiry_date', 'channel', 'status', 'visit_date', 'track', 'student_name', 'gender', 'student_phone',
+      'parent_name', 'parent_phone', 'parent_name', 'parent_phone', 'first_counselor', 'inquiry_summary', 'visit_counselor', 'visit_summary',
+      'recontact_1', 'recontact_2', 'recontact_3', 'recontact_date', 'recontact_out', 'recontact_in', 'register_date', 'course', 'latest_note', 'latest_note', 'cancel_date']);
     const recs = t.rows.map((r, i) => normalizeRow(r, m.mapping, i, { secret: 's', ref: '2026-12-07' })!);
+    expect(recs[0].identKeys).toHaveLength(3); // 상담번호 + 학생번호 + 대표보호자 번호
     expect(recs[0].firstInquiryDate).toBe('2026-11-29');
-    expect(recs[0].firstInquiryEstimated).toBe(false);
     expect(recs[0].statusType).toBe('visit_booked');
-    expect(recs[1].statusType).toBe('registered');
-    expect(recs[1].identKeys).toHaveLength(1); // 학부모 연락처만
-    const q = recs[0].activities.find(a => a.type === 'inquiry')!.segments;
-    expect(q.filter(s => s.role === 'question').map(s => s.text)).toEqual(['개강 일정', '기숙사 남녀 분리 여부']);
-    expect(q.filter(s => s.role === 'guidance').map(s => s.text)).toEqual(['코스픽 비용 안내']);
-    expect(JSON.stringify(recs)).not.toMatch(/가나다|0000-1111/);
     expect(recs[0].recontactDate).toBe('2026-12-05');
+    const t0 = recs[0].activities.map(a => `${a.date}:${a.type}:${a.source}`);
+    expect(t0).toContain('2026-12-01:recontact:history');   // 발신 → 재컨택
+    expect(t0).toContain('2026-12-03:note:history');        // 수신(재상담) → 재컨택 아님
+    const q = recs[0].activities.find(a => a.type === 'inquiry')!.segments;
+    expect(q.filter(s => s.role === 'question').map(s => s.text)).toEqual(['개강일정 문의', '기숙사 남녀 분리 여부 문의']);
+    expect(q.filter(s => s.role === 'guidance').map(s => s.text)).toEqual(['코스픽 비용 안내']);
+    // 등록: 최신 등록일이 상태 일자로, 방문일·방문 상담 내용 반영, 할인 내역은 메모로
+    expect(recs[1].statusType).toBe('registered');
+    expect(recs[1].statusDate).toBe('2026-12-06');
+    expect(recs[1].course).toBe('밀착');
+    expect(recs[1].activities.some(a => a.type === 'visited' && a.date === '2026-11-28')).toBe(true);
+    expect(recs[1].activities.some(a => a.source === 'visit' && a.segments.some(s => s.role === 'guidance' && s.text === '4중관리 안내'))).toBe(true);
+    expect(recs[1].activities.some(a => a.text.includes('30% 할인'))).toBe(true);
     expect(recs[2].statusType).toBe('dnc');
-    expect(recs[3].activities.find(a => a.date === '2026-11-25' && a.source === 'history')!.type).toBe('recontact');
     expect(recs[2].recontactRounds).toEqual(['2026-11-15', '2026-11-22', '2026-12-05']);
-    expect(recs[1].activities.filter(a => a.type === 'recontact').map(a => a.date)).toEqual(['2026-11-25', '2026-12-02']);
+    // 취소: 최초 취소 시점이 상태 일자
+    expect(recs[3].statusType).toBe('refunded');
+    expect(recs[3].statusDate).toBe('2026-12-04');
+    expect(JSON.stringify(recs)).not.toMatch(/가나다|0000-1111|가부모/);
+  });
+
+  it('마스터 시트를 통째로 올려도 개인정보·건강·성적·주소 열은 버린다', async () => {
+    const { parseInput } = await import('../lib/engine/parse');
+    const { autoMap } = await import('../lib/engine/mapping');
+    const hdr = ['상담번호', '등록번호', '상담일', '상담\n구분', '등록\n구분', '방문일', '반', '이름', '잔액\n문자', '표준\n완납', '사용X', '성별', '학교', '생년월일', '학생번호',
+      '대표보호자\n이름', '대표보호자\n번호', '보호자\n이름', '보호자\n번호', '현금영수증', '상담자', '전화 상담 내용', '방문\n상담자', '방문 상담 내용', '재컨택일', '재컨택 구분',
+      '재컨택 발신 (반영 o)', '재컨택 수신(재상담, 반영 x)', '최신 등록일', '등록문자', '지난 등록일', '지난 등록일', '예정일', '입소일', '숙소 확인', '코스픽\n(기본/표준/밀착)',
+      '특이사항', '수강료 할인 상세내역\n일회성 할인(프로모션) 적용 후 삭제함', '메디컬룸\nO / X', '기타', '반배정 기준', '기타', '국', '수', '영', '탐1', '탐2', '제출한 성적표',
+      '사전\n조사', 'LM\nCT', '결핵\n검사', '공항\n픽업', '주소', '1차 퇴소일', '1차 구분', '1차 사유', '2차 퇴소일', '2차 구분', '2차 사유', '3차 퇴소일', '3차 구분', '3차 사유',
+      '반', '입소 전형', '재원기간', '최초 취소 시점'];
+    const q = (v: string) => (/[\n"]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const row = hdr.map(() => '');
+    const set = (h: string, v: string) => { row[hdr.indexOf(h)] = v; };
+    set('상담번호', 'M-1'); set('이름', '가나다'); set('학생번호', '010-0000-7777'); set('등록\n구분', '등록'); set('최신 등록일', '2026-12-01');
+    set('재컨택일', '2026-11-20'); set('재컨택 구분', '2차'); set('주소', '경기도 어딘가 1-2'); set('결핵\n검사', 'O'); set('메디컬룸\nO / X', 'O'); set('국', '3');
+    set('1차 구분', '자퇴'); set('현금영수증', '010-0000-9999');
+    const t = await parseInput({ text: [hdr.map(q).join('\t'), row.map(q).join('\t')].join('\n') });
+    expect(t.header).toHaveLength(hdr.length);
+    const m = autoMap(t.rows, t.header);
+    expect(m.method).toBe('master');
+    const at = (h: string) => m.mapping[hdr.indexOf(h)];
+    for (const h of ['등록번호', '주소', '결핵\n검사', '메디컬룸\nO / X', '국', '1차 구분', '1차 사유', '현금영수증', '지난 등록일', '제출한 성적표', '입소 전형']) expect(at(h)).toBe('ignore');
+    expect(at('재컨택일')).toBe('recontact_on'); expect(at('재컨택 구분')).toBe('recontact_round');
+    const r = normalizeRow(t.rows[0], m.mapping, 0, { secret: 's', ref: '2026-12-07' })!;
+    expect(r.recontactRounds).toEqual([null, '2026-11-20', null]);
+    expect(r.statusDate).toBe('2026-12-01');
+    expect(JSON.stringify(r)).not.toMatch(/경기도|자퇴|0000-9999|가나다/);
   });
 });

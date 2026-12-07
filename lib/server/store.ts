@@ -56,8 +56,8 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       for (const k of r.identKeys) { cid = ident.get(k); if (cid) break; }
       if (!cid) {
         const pseudo = pseudoId(hmac(secret, `${teamId}:${r.identKeys[0]}`));
-        cid = await d.insert(`INSERT INTO customers (team_id, pseudo, track, gender, school_type, grade, channel, first_counselor, assignee, first_inquiry_date, first_inquiry_estimated, created_upload, updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, teamId, pseudo, r.track, r.gender, r.schoolType, r.grade, r.channel, r.firstCounselor, r.assignee,
+        cid = await d.insert(`INSERT INTO customers (team_id, pseudo, course, track, gender, school_type, grade, channel, first_counselor, assignee, first_inquiry_date, first_inquiry_estimated, created_upload, updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, teamId, pseudo, r.course, r.track, r.gender, r.schoolType, r.grade, r.channel, r.firstCounselor, r.assignee,
           r.firstInquiryDate, r.firstInquiryEstimated ? 1 : 0, uploadId, now());
         rep.customersNew++;
       } else {
@@ -67,9 +67,9 @@ export async function importRows(teamId: number, userId: number, rows: string[][
         const curD = cur.first_inquiry_date as string | null, curEst = !!n(cur.first_inquiry_estimated);
         const better = !!r.firstInquiryDate && (!curD || (!r.firstInquiryEstimated && curEst) || (r.firstInquiryEstimated === curEst && r.firstInquiryDate < curD));
         await d.run(`UPDATE customers SET track = COALESCE(NULLIF(track,''), ?), gender = COALESCE(NULLIF(gender,''), ?), school_type = COALESCE(NULLIF(school_type,''), ?),
-          channel = COALESCE(NULLIF(channel,''), ?), first_counselor = COALESCE(NULLIF(first_counselor,''), ?), assignee = COALESCE(NULLIF(?, ''), assignee),
+          channel = COALESCE(NULLIF(channel,''), ?), first_counselor = COALESCE(NULLIF(first_counselor,''), ?), assignee = COALESCE(NULLIF(?, ''), assignee), course = COALESCE(NULLIF(?, ''), course),
           first_inquiry_date = ?, first_inquiry_estimated = ? WHERE id = ? AND team_id = ?`,
-          r.track, r.gender, r.schoolType, r.channel, r.firstCounselor, r.assignee,
+          r.track, r.gender, r.schoolType, r.channel, r.firstCounselor, r.assignee, r.course,
           better ? r.firstInquiryDate : curD, better ? (r.firstInquiryEstimated ? 1 : 0) : (curEst ? 1 : 0), cid, teamId);
       }
       // 원본에서 다시 찾을 수 있도록 '업로드 번호 + 데이터 행 번호'만 남긴다(개인정보 아님)
@@ -187,6 +187,7 @@ export async function loadCtx(teamId: number): Promise<Ctx> {
     schoolType: String(r.school_type ?? ''), firstInquiryDate: (r.first_inquiry_date as string) ?? null, firstInquiryEstimated: !!n(r.first_inquiry_estimated),
     lastActivityDate: (r.last_activity_date as string) ?? null, currentStatus: r.current_status as ActType, currentStatusRaw: String(r.current_status_raw ?? ''), dnc: !!n(r.dnc),
     nextContactDate: (r.next_contact_date as string) ?? null,
+    course: String(r.course ?? ''),
     recontactRounds: [r.recontact1, r.recontact2, r.recontact3].map(v => (v as string) ?? null),
   }));
   const activities: Act[] = (await d.all<Row>('SELECT customer_id, date, type, staff, source, text, segments_json FROM activities WHERE team_id = ?', teamId)).map(r => ({

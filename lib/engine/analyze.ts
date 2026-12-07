@@ -4,7 +4,7 @@ import { conceptsIn, competitorsIn, sentimentOf, holdReasons, promoMentions, spe
 import type { ActType } from './normalize';
 
 export interface Cust {
-  id: number; pseudo: string; channel: string; track: string; gender: string; schoolType: string;
+  id: number; pseudo: string; course?: string; channel: string; track: string; gender: string; schoolType: string;
   firstInquiryDate: string | null; firstInquiryEstimated: boolean; lastActivityDate: string | null;
   currentStatus: ActType; currentStatusRaw: string; dnc: boolean; nextContactDate?: string | null; recontactRounds?: (string | null)[];
 }
@@ -94,7 +94,7 @@ export function cumulative(ctx: Ctx) {
     funnel, refundRate: rate(refunded, everHad(ctx, 'registered').size),
     status: countBy(ctx.customers.map(c => c.currentStatusRaw || UNKNOWN)),
     byChannel: breakdown(ctx, c => c.channel), byTrack: breakdown(ctx, c => c.track),
-    byGender: breakdown(ctx, c => c.gender), bySchoolType: breakdown(ctx, c => c.schoolType),
+    byGender: breakdown(ctx, c => c.gender), byCourse: breakdown(ctx, c => c.course ?? ''), bySchoolType: breakdown(ctx, c => c.schoolType),
     range: dateRange(ctx),
     recontactRounds: recontactRounds(ctx),
   };

@@ -17,10 +17,11 @@ export const STATUS_MAP: [RegExp, ActType][] = [
 ];
 export const ACT_LABEL: Record<ActType, string> = {
   inquiry: '최초 문의', note: '상담', no_answer: '부재', visit_booked: '방문 예약', visited: '방문 완료', applied: '접수',
-  registered: '등록', refunded: '환불', hold: '보류', recontact: '재컨택', dnc: '재컨택 금지', other: '기타',
+  registered: '등록', refunded: '환불·취소', hold: '보류', recontact: '재컨택', dnc: '재컨택 금지', other: '기타',
 };
 export function statusType(raw: string): ActType {
-  if (/^(상담\s?중|진행\s?중|신규)$/.test(raw.trim())) return 'note';
+  if (/^(상담\s?중|진행\s?중|신규|미등록|미정)$/.test(raw.trim())) return 'note';
+  if (/취소/.test(raw)) return 'refunded';
   for (const [re, t] of STATUS_MAP) if (re.test(raw)) return t;
   return raw ? 'other' : 'note';
 }
@@ -39,11 +40,11 @@ export function eventTypesIn(text: string): ActType[] {
 }
 
 export interface NormActivity {
-  date: string | null; dateInferred: boolean; future: boolean; staff: string; type: ActType; source: 'summary' | 'history' | 'latest' | 'status';
+  date: string | null; dateInferred: boolean; future: boolean; staff: string; type: ActType; source: 'summary' | 'history' | 'latest' | 'status' | 'visit';
   text: string; segments: Segment[]; hash: string;
 }
 export interface NormRecord {
-  rowIndex: number;
+  rowIndex: number; course: string;
   identKeys: string[];           // HMAC(연락처/고객번호)
   track: string; gender: string; schoolType: string; grade: string; channel: string;
   firstCounselor: string; assignee: string;
@@ -115,11 +116,41 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
     const types = eventTypesIn(text);
     addAct({ date: e.date, dateInferred: e.inferred, future: e.future, staff: e.staff, type: types[0] ?? 'note', source: 'history', text });
   }
-  for (const e of splitEntries(get('latest_note'), opts.ref)) {
+  for (const e of splitEntries(getAll('latest_note').join('\n'), opts.ref)) {
     const text = mask(e.text);
     const types = eventTypesIn(text);
     addAct({ date: e.date, dateInferred: e.inferred, future: e.future, staff: e.staff, type: types[0] ?? 'note', source: 'latest', text });
   }
+
+  // 방문 상담: 방문일 + 방문 상담자 + 방문 상담 내용
+  const vd = get('visit_date') ? parseDate(get('visit_date'), opts.ref) : null;
+  if (get('visit_date') && !vd) warnings.push(`방문일 "${get('visit_date')}" 을(를) 날짜로 읽지 못함`);
+  if (vd) addAct({ date: vd.date, dateInferred: vd.inferred, future: vd.future, staff: get('visit_counselor'), type: 'visited', source: 'status', text: '방문 상담' });
+  const vs = get('visit_summary');
+  if (vs) for (const e of splitEntries(vs, opts.ref)) {
+    const text = mask(e.text);
+    const segs = segment(text).map(s => (s.role === 'note' && conceptsIn(s.text).length ? { ...s, role: 'question' as const } : s));
+    const hash = hmac(opts.secret, ['act', e.date ?? vd?.date ?? null, 'visit', text.replace(/\s/g, '')].join('|'));
+    if (!activities.some(a => a.hash === hash)) activities.push({ date: e.date ?? vd?.date ?? null, dateInferred: e.date ? e.inferred : !!vd?.inferred, future: e.future, staff: e.staff || get('visit_counselor'), type: 'note', source: 'visit', text, segments: segs, hash });
+  }
+  // 재컨택: 재컨택일 + 구분(1차/2차/3차) → 차수 날짜, 발신 내용은 재컨택으로 집계, 수신(재상담)은 상담으로만 기록
+  const ro = get('recontact_on') ? parseDate(get('recontact_on'), opts.ref) : null;
+  if (get('recontact_on') && !ro) warnings.push(`재컨택일 "${get('recontact_on')}" 을(를) 날짜로 읽지 못함`);
+  const roundNo = Number((get('recontact_round').match(/([1-9])\s*차/) ?? [])[1] ?? 0);
+  if (ro) addAct({ date: ro.date, dateInferred: ro.inferred, future: ro.future, staff: '', type: 'recontact', source: 'status', text: roundNo ? `재컨택 ${roundNo}차` : '재컨택' });
+  for (const e of splitEntries(get('recontact_out'), opts.ref)) {
+    const text = mask(e.text); const t = eventTypesIn(text);
+    addAct({ date: e.date ?? ro?.date ?? null, dateInferred: e.date ? e.inferred : !!ro?.inferred, future: e.future, staff: e.staff, type: t.includes('dnc') ? 'dnc' : 'recontact', source: 'history', text });
+  }
+  for (const e of splitEntries(get('recontact_in'), opts.ref)) {
+    const text = mask(e.text); const t = eventTypesIn(text).filter(x => x !== 'recontact');
+    addAct({ date: e.date, dateInferred: e.inferred, future: e.future, staff: e.staff, type: t[0] ?? 'note', source: 'history', text });
+  }
+  // 등록일·취소 시점
+  const rgd = get('register_date') ? parseDate(get('register_date'), opts.ref) : null;
+  if (rgd) addAct({ date: rgd.date, dateInferred: rgd.inferred, future: rgd.future, staff: '', type: 'registered', source: 'status', text: '등록' });
+  const cnd = get('cancel_date') ? parseDate(get('cancel_date'), opts.ref) : null;
+  if (cnd) addAct({ date: cnd.date, dateInferred: cnd.inferred, future: cnd.future, staff: '', type: 'refunded', source: 'status', text: '취소·환불' });
 
   const fiRaw = get('first_inquiry_date');
   const fi = fiRaw ? parseDate(fiRaw, opts.ref) : null;
@@ -159,7 +190,9 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
 
   const statusRaw = get('status');
   const st = statusType(statusRaw);
-  const sd = get('status_date') ? parseDate(get('status_date'), opts.ref) : null;
+  const sd0 = get('status_date') ? parseDate(get('status_date'), opts.ref) : null;
+  // 상태 일자 칸이 없으면 등록은 최신 등록일, 취소·환불은 최초 취소 시점, 방문은 방문일을 상태 일자로 사용
+  const sd = sd0 ?? (st === 'registered' ? rgd : st === 'refunded' ? cnd : st === 'visited' ? vd : null);
   if (statusRaw && st !== 'note' && st !== 'other') {
     addAct({ date: sd?.date ?? null, dateInferred: sd?.inferred ?? false, future: sd?.future ?? false, staff: get('assignee'), type: st, source: 'status', text: `상태: ${statusRaw}` });
     if (!sd) warnings.push('상태 일자 불명');
@@ -167,11 +200,12 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   for (const a of activities) if (a.future) warnings.push(`기준일 이후 날짜 ${a.date} (연도 확인 필요)`);
   if (st === 'other') warnings.push(`알 수 없는 상태값 "${statusRaw}"`);
   const recontactRounds: (string | null)[] = [];
+  const fromRound = (i: number) => (ro && roundNo === i + 1 ? ro.date : null);
   (['recontact_1', 'recontact_2', 'recontact_3'] as FieldKey[]).forEach((k, i) => {
     const raw = get(k);
     const p = raw ? parseDate(raw, opts.ref) : null;
     if (raw && !p) warnings.push(`재컨택 ${i + 1}차 "${raw}" 을(를) 날짜로 읽지 못함`);
-    recontactRounds.push(p?.date ?? null);
+    recontactRounds.push(p?.date ?? fromRound(i));
     if (p) addAct({ date: p.date, dateInferred: p.inferred, future: p.future, staff: '', type: 'recontact', source: 'status', text: `재컨택 ${i + 1}차` });
   });
   for (let i = 1; i < 3; i++) if (recontactRounds[i] && recontactRounds[i - 1] && recontactRounds[i]! < recontactRounds[i - 1]!) warnings.push(`재컨택 ${i + 1}차 날짜가 ${i}차보다 이름`);
@@ -182,7 +216,7 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
 
   return {
     rowIndex, identKeys,
-    track: get('track'), gender: get('gender'), schoolType: get('school_type'), grade: get('grade'),
+    track: get('track'), course: get('course'), gender: get('gender'), schoolType: get('school_type'), grade: get('grade'),
     channel: get('channel').replace(/^[·\-]$/, ''),
     firstCounselor: get('first_counselor'), assignee: get('assignee'),
     statusRaw, statusType: st, statusDate: sd?.date ?? null, recontactDate: rc?.date ?? null, recontactRounds,

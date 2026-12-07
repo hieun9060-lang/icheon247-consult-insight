@@ -102,9 +102,27 @@ const HEADER_KEYWORDS: [RegExp, FieldKey][] = [
   [/(상담자|상담원|상담사|접수자|응대자|최초상담)/, 'first_counselor'],
 ];
 
+// 학원 마스터 상담 시트(상담번호~최초 취소 시점) 열 이름 — 정확히 일치하면 이것이 우선. 'ignore' 는 개인정보·건강·성적·주소 등 분석에 쓰지 않는 열
+const EXACT: Record<string, FieldKey> = {
+  상담번호: 'customer_id', 등록번호: 'ignore', 상담일: 'first_inquiry_date', 상담구분: 'channel', 등록구분: 'status', 방문일: 'visit_date', 반: 'track', 이름: 'student_name',
+  잔액문자: 'ignore', 표준완납: 'ignore', 사용X: 'ignore', 성별: 'gender', 학교: 'school', 생년월일: 'birth', 학생번호: 'student_phone',
+  대표보호자이름: 'parent_name', 대표보호자번호: 'parent_phone', 보호자이름: 'parent_name', 보호자번호: 'parent_phone', 현금영수증: 'ignore',
+  상담자: 'first_counselor', 전화상담내용: 'inquiry_summary', 방문상담자: 'visit_counselor', 방문상담내용: 'visit_summary',
+  재컨택일: 'recontact_on', 재컨택구분: 'recontact_round', '재컨택발신반영o': 'recontact_out', '재컨택수신재상담,반영x': 'recontact_in',
+  최신등록일: 'register_date', 등록문자: 'ignore', 지난등록일: 'ignore', 예정일: 'ignore', 입소일: 'ignore', 숙소확인: 'ignore',
+  '코스픽기본/표준/밀착': 'course', 코스픽: 'course', 특이사항: 'latest_note', 수강료할인상세내역일회성할인프로모션적용후삭제함: 'latest_note', 수강료할인상세내역: 'latest_note',
+  '메디컬룸O/X': 'ignore', 메디컬룸: 'ignore', 기타: 'ignore', 반배정기준: 'ignore', 국: 'ignore', 수: 'ignore', 영: 'ignore', 탐1: 'ignore', 탐2: 'ignore',
+  제출한성적표: 'ignore', 사전조사: 'ignore', LMCT: 'ignore', 결핵검사: 'ignore', 공항픽업: 'ignore', 주소: 'ignore',
+  '1차퇴소일': 'ignore', '1차구분': 'ignore', '1차사유': 'ignore', '2차퇴소일': 'ignore', '2차구분': 'ignore', '2차사유': 'ignore', '3차퇴소일': 'ignore', '3차구분': 'ignore', '3차사유': 'ignore',
+  입소전형: 'ignore', 재원기간: 'ignore', 최초취소시점: 'cancel_date',
+};
+export function exactHeaderKey(cell: string): FieldKey | undefined { return EXACT[cell.replace(/[\s()]/g, '')]; }
+
 export function headerKey(cell: string): FieldKey | null {
   const c = cell.replace(/[\s()]/g, '');
-  if (!c || c.length > 20) return null;
+  if (!c) return null;
+  if (c in EXACT) return EXACT[c];
+  if (c.length > 20) return null;
   // 재컨택 1차/2차/3차 (실시일)
   const rd = c.match(/(?:재컨택|재연락|재통화|리콜)([123])차|([123])차(?:재컨택|재연락|재통화|리콜)/);
   if (rd) return `recontact_${rd[1] ?? rd[2]}` as FieldKey;
@@ -120,7 +138,7 @@ export function findHeaderRow(rows: string[][]): number {
     const cells = r.filter(Boolean);
     if (!cells.length) return;
     const hits = cells.filter(c => headerKey(c)).length;
-    const dataLike = cells.filter(c => /\d{3,}|\n/.test(c)).length; // 연락처·여러 줄은 데이터
+    const dataLike = cells.filter(c => /\d{3,}/.test(c) && !exactHeaderKey(c)).length; // 연락처·날짜 등 숫자가 많은 칸은 데이터
     if (hits >= 2 && hits > bestHits && hits >= cells.length * 0.25 && dataLike <= 1) { best = i; bestHits = hits; }
   });
   return best;

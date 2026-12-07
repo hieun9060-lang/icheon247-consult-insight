@@ -9,7 +9,7 @@ type Report = { uploadId: number; rowsRead: number; rowsSkipped: number; custome
   verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] } };
 const ROLE: Record<string, string> = { question: '고객 질문', guidance: '상담원 안내', event: '이벤트', note: '메모' };
 const TYPE: Record<string, string> = { inquiry: '최초 문의', note: '상담', no_answer: '부재', visit_booked: '방문 예약', visited: '방문 완료', applied: '접수', registered: '등록', refunded: '환불', hold: '보류', recontact: '재컨택', dnc: '재컨택 금지', other: '기타' };
-const METHOD: Record<string, string> = { preset: '이천247 상담일지(21열) 형식으로 인식', header: '첫 행 제목으로 인식', content: '내용 패턴으로 추정', manual: '직접 지정' };
+const METHOD: Record<string, string> = { master: '학원 마스터 상담 시트 열 이름으로 인식', preset: '이천247 상담일지(21열) 형식으로 인식', header: '첫 행 제목으로 인식', content: '내용 패턴으로 추정', manual: '직접 지정' };
 
 export function UploadWizard({ today }: { today: string }) {
   const [file, setFile] = useState<File | null>(null);

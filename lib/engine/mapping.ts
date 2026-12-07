@@ -1,5 +1,5 @@
 import { FieldKey, PRESET_ICHEON_21, PII_FIELDS } from './fields';
-import { headerKey } from './parse';
+import { headerKey, exactHeaderKey } from './parse';
 import { maskText } from './pii';
 
 const PHONE = /^0\d{1,2}[-. ]?\d{3,4}[-. ]?\d{4}$/;
@@ -12,7 +12,7 @@ const GENDERS = new Set(['남', '여', '남자', '여자']);
 const SCHOOL_TYPES = /^(재학|재학생|졸업|졸업생|검정고시|검고|재수|삼수|N수|n수|반수|고3|고2)$/;
 const STATUSES = /^(등록|환불|방문|방문예약|방문완료|접수|보류|부재|상담중|진행중|연락금지|재컨택금지|수신거부|취소|대기)$/;
 
-export interface MappingResult { mapping: FieldKey[]; method: 'header' | 'preset' | 'content'; confidence: number[] }
+export interface MappingResult { mapping: FieldKey[]; method: 'header' | 'master' | 'preset' | 'content'; confidence: number[] }
 
 function share(col: string[], test: (v: string) => boolean) {
   const vals = col.filter(v => v && v !== '·');
@@ -24,7 +24,8 @@ export function autoMap(rows: string[][], header: string[] | null): MappingResul
   const width = rows[0]?.length ?? header?.length ?? 0;
   if (header) {
     const mapping = header.map(h => headerKey(h) ?? 'ignore');
-    return { mapping, method: 'header', confidence: mapping.map(m => (m === 'ignore' ? 0 : 1)) };
+    const exact = header.filter(h => exactHeaderKey(h)).length >= 10;
+    return { mapping, method: exact ? 'master' : 'header', confidence: mapping.map(m => (m === 'ignore' ? 0 : 1)) };
   }
   const cols = Array.from({ length: width }, (_, i) => rows.map(r => r[i] ?? ''));
   const mapping: FieldKey[] = Array(width).fill('ignore');

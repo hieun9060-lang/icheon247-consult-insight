@@ -6,7 +6,9 @@ export type FieldKey =
   | 'track' | 'gender' | 'school_type' | 'grade'
   | 'channel' | 'first_inquiry_date'
   | 'first_counselor' | 'inquiry_summary' | 'consumer_question' | 'counselor_guidance'
-  | 'assignee' | 'status_date' | 'status' | 'recontact_1' | 'recontact_2' | 'recontact_3' | 'recontact_date' | 'history' | 'latest_note';
+  | 'assignee' | 'status_date' | 'status' | 'recontact_1' | 'recontact_2' | 'recontact_3' | 'recontact_date' | 'history' | 'latest_note'
+  | 'visit_date' | 'visit_counselor' | 'visit_summary' | 'recontact_on' | 'recontact_round' | 'recontact_out' | 'recontact_in'
+  | 'register_date' | 'cancel_date' | 'course';
 
 export interface FieldDef { key: FieldKey; label: string; pii: boolean; hint: string }
 
@@ -19,7 +21,7 @@ export const FIELDS: FieldDef[] = [
   { key: 'birth', label: '생년월일', pii: true, hint: '저장 안 함' },
   { key: 'school', label: '학교명', pii: true, hint: '저장 안 함' },
   { key: 'customer_id', label: '고객번호(내부)', pii: false, hint: '해시로 변환해 중복 판별' },
-  { key: 'track', label: '계열', pii: false, hint: '문과/이과/예체능' },
+  { key: 'track', label: '계열·반', pii: false, hint: '문과/이과 또는 반' },
   { key: 'gender', label: '성별', pii: false, hint: '남/여 (숙소 분석용)' },
   { key: 'school_type', label: '학력 구분', pii: false, hint: '재학/졸업/검정고시/N수' },
   { key: 'grade', label: '학년/수능 응시 횟수', pii: false, hint: '' },
@@ -37,7 +39,17 @@ export const FIELDS: FieldDef[] = [
   { key: 'recontact_3', label: '재컨택 3차', pii: false, hint: '3차 재컨택한 날' },
   { key: 'recontact_date', label: '재컨택 예정일', pii: false, hint: '다음에 다시 연락할 날' },
   { key: 'history', label: '후속 상담 이력', pii: false, hint: '"12/5 상담원) 내용" 여러 줄' },
-  { key: 'latest_note', label: '최근 메모', pii: false, hint: '"12/23 상담원) 내용"' },
+  { key: 'latest_note', label: '최근 메모·특이사항', pii: false, hint: '여러 열 가능' },
+  { key: 'visit_date', label: '방문일', pii: false, hint: '방문상담한 날' },
+  { key: 'visit_counselor', label: '방문 상담자', pii: false, hint: '내부 직원' },
+  { key: 'visit_summary', label: '방문 상담 내용', pii: false, hint: '질문/안내 자동 분리' },
+  { key: 'recontact_on', label: '재컨택일', pii: false, hint: '가장 최근 재컨택한 날' },
+  { key: 'recontact_round', label: '재컨택 구분(차수)', pii: false, hint: '1차/2차/3차' },
+  { key: 'recontact_out', label: '재컨택 발신(반영)', pii: false, hint: '우리가 건 재컨택 — 재컨택으로 집계' },
+  { key: 'recontact_in', label: '재컨택 수신(재상담, 미반영)', pii: false, hint: '고객이 다시 건 상담 — 재컨택으로 세지 않음' },
+  { key: 'register_date', label: '최신 등록일', pii: false, hint: '등록한 날' },
+  { key: 'cancel_date', label: '최초 취소 시점', pii: false, hint: '취소·환불한 날' },
+  { key: 'course', label: '코스픽(기본/표준/밀착)', pii: false, hint: '코스별 분석' },
 ];
 
 export const PII_FIELDS = new Set(FIELDS.filter(f => f.pii).map(f => f.key));
