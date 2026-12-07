@@ -17,7 +17,7 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   L.push(`- 누적 범위: ${c.range.from ?? '불명'} ~ ${c.range.to ?? '불명'} · 고객 ${c.customers}명 · 상담 기록 ${c.activities}건`, '');
   L.push('## 1. 이번 주 핵심 수치 (지난주 대비)', '');
   L.push('| 지표 | 이번 주 | 지난주 | 증감 |', '|---|---:|---:|---:|');
-  const rows: [string, keyof typeof w.current][] = [['신규 문의 고객', 'newInquiries'], ['상담한 고객', 'activeCustomers'], ['상담 기록', 'activities'], ['부재', 'no_answer'], ['방문 예약', 'visit_booked'], ['방문 완료', 'visited'], ['접수', 'applied'], ['등록', 'registered'], ['환불', 'refunded'], ['보류', 'hold']];
+  const rows: [string, keyof typeof w.current][] = [['신규 문의 고객', 'newInquiries'], ['상담한 고객', 'activeCustomers'], ['상담 기록', 'activities'], ['부재', 'no_answer'], ['재컨택', 'recontact'], ['재컨택 예정(이번 주)', 'recontactDue'], ['방문 예약', 'visit_booked'], ['방문 완료', 'visited'], ['접수', 'applied'], ['등록', 'registered'], ['환불', 'refunded'], ['보류', 'hold']];
   for (const [l, k] of rows) L.push(`| ${l} | ${w.current[k]} | ${w.previous[k]} | ${sign(w.delta[k])} |`);
   L.push('', `> 신규 문의 ${w.current.newInquiries}명 중 ${w.current.newInquiriesEstimated}명은 최초 문의일 칸이 없어 첫 상담 기록일로 추정했습니다.`, '');
   L.push('## 2. 이번 주 고객이 많이 물은 것 (소비자 직접 질문 기준)', '');
@@ -37,7 +37,7 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   for (const f of c.funnel) L.push(`| ${f.label} | ${f.n} |`);
   L.push(`| 환불 | ${c.refunded} |`, '');
   L.push(`- 등록 대비 환불률: ${fmtRate(c.refundRate)}`);
-  L.push(`- 접수 경로 불명 고객: ${c.unknownChannel}명 · 최초 문의일 추정 고객: ${c.estimatedFirstInquiry}명 · 연락 금지: ${c.dnc}명`, '');
+  L.push(`- 접수 경로 불명 고객: ${c.unknownChannel}명 · 최초 문의일 추정 고객: ${c.estimatedFirstInquiry}명 · 재컨택 금지: ${c.dnc}명`, '');
   L.push('### 접수 경로별 등록률', '', '| 경로 | 고객 | 방문 | 등록 | 등록률 |', '|---|---:|---:|---:|---|');
   for (const b of c.byChannel) L.push(`| ${b.key} | ${b.customers} | ${b.visited} | ${b.registered} | ${fmtRate(b.regRate)} |`);
   L.push('', `## 5. 질문 주제별 등록률 (누적)`, '', '| 주제 | 물어본 고객 | 등록률 |', '|---|---:|---|');

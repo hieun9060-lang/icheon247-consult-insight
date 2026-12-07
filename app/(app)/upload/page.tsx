@@ -29,7 +29,7 @@ export default async function Upload() {
             <tr key={x.id}><td>{x.id}</td><td>{x.created_at}</td><td>{x.name}</td><td>{x.source}</td><td className="n">{x.row_count}</td><td>{x.ref_date}</td>
               <td>{r ? `신규 ${r.customersNew} · 갱신 ${r.customersUpdated} · 기록 +${r.activitiesInserted}` : ''} {r && (r.verification.ok ? <span className="tag good">검증 통과</span> : <span className="tag bad">검증 불일치</span>)}</td>
               <td>{can(u.role, 'delete_data') && <form action={del} className="row"><input type="hidden" name="id" value={x.id} /><input name="confirm" placeholder="‘삭제’ 입력" size={7} /><button className="btn danger">이 업로드 삭제</button></form>}</td></tr>); })}</tbody></table>
-        <p className="note">업로드를 삭제하면 그 업로드로 생긴 상담 기록이 지워지고, 기록이 남지 않은 고객도 삭제됩니다(연락 금지 고객은 보호 목록으로 유지).</p>
+        <p className="note">업로드를 삭제하면 그 업로드로 생긴 상담 기록이 지워지고, 기록이 남지 않은 고객도 삭제됩니다(재컨택 금지 고객은 보호 목록으로 유지).</p>
       </div>
     </>
   );

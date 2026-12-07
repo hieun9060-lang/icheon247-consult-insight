@@ -26,7 +26,7 @@ export default async function Cumulative() {
         <Kpi label="누적 상담 기록" value={c.activities} />
         <Kpi label="등록 고객" value={c.funnel[4].n} />
         <Kpi label="환불 고객" value={c.refunded} />
-        <Kpi label="연락 금지(보호)" value={c.dnc} />
+        <Kpi label="재컨택 금지(보호)" value={c.dnc} />
       </div>
       <div className="grid g2 section">
         <div className="card"><h2>단계별 고객 수 (한 번이라도 도달)</h2><BarList items={c.funnel.map(f => ({ label: f.label, value: f.n }))} />

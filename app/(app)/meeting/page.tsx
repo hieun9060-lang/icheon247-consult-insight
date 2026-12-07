@@ -95,9 +95,9 @@ export default async function Meeting({ searchParams }: { searchParams: Promise<
       </div>
 
       {can(u.role, 'view_customers') && <div className="card section"><div className="row"><h2 style={{ margin: 0 }}>다음 상담 대상</h2><div className="spacer" /><a className="btn" href="/api/export?kind=followups-csv">CSV</a></div>
-        <p className="note">미등록 · 연락 금지 제외 · 최근 활동 후 7일 이상 경과했거나 보류/방문예약 상태. 가명 ID와 ‘업로드#/데이터 행’으로 원본 상담일지에서 찾으세요.</p>
-        <table className="t"><thead><tr><th>가명 ID</th><th>현재 상태</th><th>최근 활동</th><th className="n">경과일</th><th>경로</th></tr></thead>
-          <tbody>{fu.map(c => <tr key={c.id}><td><a href={`/customers/${c.id}`}>{c.pseudo}</a></td><td>{c.currentStatusRaw || ACT_LABEL[c.currentStatus]}</td><td>{c.lastActivityDate ?? '불명'}</td><td className="n">{c.idleDays ?? '불명'}</td><td>{c.channel || '불명'}</td></tr>)}</tbody></table></div>}
+        <p className="note">재컨택 금지 제외 · 재컨택 예정일이 지났거나 3일 안인 고객이 먼저, 그다음 미등록 중 7일 이상 연락 없음·보류·방문예약. 가명 ID와 ‘업로드#/데이터 행’으로 원본 상담일지에서 찾으세요.</p>
+        <table className="t"><thead><tr><th>가명 ID</th><th>현재 상태</th><th>재컨택 예정일</th><th>최근 활동</th><th className="n">경과일</th><th>경로</th></tr></thead>
+          <tbody>{fu.map(c => <tr key={c.id}><td><a href={`/customers/${c.id}`}>{c.pseudo}</a></td><td>{c.currentStatusRaw || ACT_LABEL[c.currentStatus]}</td><td>{c.nextContactDate ?? '-'} {c.due === 'overdue' ? <span className="tag bad">지남</span> : c.due === 'soon' ? <span className="tag warn">임박</span> : null}</td><td>{c.lastActivityDate ?? '불명'}</td><td className="n">{c.idleDays ?? '불명'}</td><td>{c.channel || '불명'}</td></tr>)}</tbody></table></div>}
 
       <div className="card section"><h2>회의 기록</h2>
         {meetings.map(m => <details key={String(m.id)}><summary>{String(m.date)} · {String(m.title)}</summary><p className="note">참석: {String(m.attendees ?? '')}</p><pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>{String(m.notes ?? '')}</pre></details>)}

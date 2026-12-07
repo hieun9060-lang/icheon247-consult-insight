@@ -74,6 +74,8 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       }
       // 원본에서 다시 찾을 수 있도록 '업로드 번호 + 데이터 행 번호'만 남긴다(개인정보 아님)
       await d.run('UPDATE customers SET last_upload_id = ?, last_row = ? WHERE id = ?', uploadId, r.rowIndex + 1, cid);
+      // 재컨택 예정일: 파일에 값이 있으면 최신 파일 기준으로 갱신(칸을 비우면 예정 해제)
+      if (mapping.includes('recontact_date')) await d.run('UPDATE customers SET next_contact_date = CASE WHEN dnc = 1 THEN NULL ELSE ? END WHERE id = ?', r.recontactDate, cid);
       for (const k of r.identKeys) if (!ident.has(k)) { ident.set(k, cid); pendingIdents.push([teamId, k, cid]); }
       seenThisUpload.add(cid); touched.add(cid);
 
@@ -85,7 +87,7 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       await flush(d, pendingIdents, pendingActs, 150);
       await applyStatus(d, teamId, cid, r.statusType, r.statusRaw, r.statusDate, `upload:${uploadId}`, rep);
       const dncAct = r.activities.find(a => a.type === 'dnc');
-      if (dncAct) await applyStatus(d, teamId, cid, 'dnc', '연락 금지(상담 이력)', dncAct.date, `upload:${uploadId}`, rep);
+      if (dncAct) await applyStatus(d, teamId, cid, 'dnc', '재컨택 금지(상담 이력)', dncAct.date, `upload:${uploadId}`, rep);
     }
     await flush(d, pendingIdents, pendingActs, 0);
     for (const cid of touched) await refreshDates(d, teamId, cid);
@@ -131,12 +133,12 @@ export async function applyStatus(d: Db, teamId: number, cid: number, type: ActT
     d.run('INSERT INTO status_history (team_id, customer_id, from_status, to_status, raw, at_date, changed_by, reason, blocked, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
       teamId, cid, from, to, raw, date, by, why, blocked, now());
   if (n(c.dnc) && type !== 'dnc') {
-    if (raw && raw !== c.current_status_raw) { await hist(type, 1, '연락 금지 고객 — 자동 변경 차단'); if (rep) rep.dncBlocked++; }
+    if (raw && raw !== c.current_status_raw) { await hist(type, 1, '재컨택 금지 고객 — 자동 변경 차단'); if (rep) rep.dncBlocked++; }
     return;
   }
   if (type === 'dnc') {
     if (!n(c.dnc)) {
-      await d.run('UPDATE customers SET dnc = 1, dnc_since = ?, current_status = ?, current_status_raw = ?, status_date = ?, updated_at = ? WHERE id = ?', date ?? todayKST(), 'dnc', raw || '연락 금지', date, now(), cid);
+      await d.run('UPDATE customers SET dnc = 1, next_contact_date = NULL, dnc_since = ?, current_status = ?, current_status_raw = ?, status_date = ?, updated_at = ? WHERE id = ?', date ?? todayKST(), 'dnc', raw || '재컨택 금지', date, now(), cid);
       await hist('dnc', 0, reason ?? null);
       if (rep) { rep.dncNew++; rep.statusChanges++; }
     }
@@ -162,10 +164,10 @@ export async function clearDnc(teamId: number, cid: number, userId: number, reas
   if (!reason || reason.trim().length < 5) throw new Error('해제 사유(5자 이상)를 입력하세요');
   return (await db()).tx(async d => {
     const c = await d.get<Row>('SELECT dnc FROM customers WHERE id = ? AND team_id = ?', cid, teamId);
-    if (!c || !n(c.dnc)) throw new Error('연락 금지 상태가 아닙니다');
-    await d.run("UPDATE customers SET dnc = 0, current_status = 'note', current_status_raw = '연락금지 해제', updated_at = ? WHERE id = ?", now(), cid);
+    if (!c || !n(c.dnc)) throw new Error('재컨택 금지 상태가 아닙니다');
+    await d.run("UPDATE customers SET dnc = 0, current_status = 'note', current_status_raw = '재컨택금지 해제', updated_at = ? WHERE id = ?", now(), cid);
     await d.run('INSERT INTO status_history (team_id, customer_id, from_status, to_status, raw, at_date, changed_by, reason, blocked, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)',
-      teamId, cid, 'dnc', 'note', '연락금지 해제', todayKST(), `user:${userId}`, reason, now());
+      teamId, cid, 'dnc', 'note', '재컨택금지 해제', todayKST(), `user:${userId}`, reason, now());
     await audit(teamId, userId, 'dnc_clear', { cid, reason }, d);
   });
 }
@@ -182,6 +184,7 @@ export async function loadCtx(teamId: number): Promise<Ctx> {
     id: n(r.id), pseudo: String(r.pseudo), channel: String(r.channel ?? ''), track: String(r.track ?? ''), gender: String(r.gender ?? ''),
     schoolType: String(r.school_type ?? ''), firstInquiryDate: (r.first_inquiry_date as string) ?? null, firstInquiryEstimated: !!n(r.first_inquiry_estimated),
     lastActivityDate: (r.last_activity_date as string) ?? null, currentStatus: r.current_status as ActType, currentStatusRaw: String(r.current_status_raw ?? ''), dnc: !!n(r.dnc),
+    nextContactDate: (r.next_contact_date as string) ?? null,
   }));
   const activities: Act[] = (await d.all<Row>('SELECT customer_id, date, type, staff, source, text, segments_json FROM activities WHERE team_id = ?', teamId)).map(r => ({
     customerId: n(r.customer_id), date: (r.date as string) ?? null, type: r.type as ActType, staff: String(r.staff ?? ''), source: String(r.source),

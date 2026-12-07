@@ -151,3 +151,23 @@ describe('외부 AI 기본 차단', () => {
     await expect(summarizeQuestions(A, ['테스트'])).rejects.toThrow('허용되지 않았습니다');
   });
 });
+
+describe('재컨택', () => {
+  it('예정일 저장 · 재컨택 실시 집계 · 금지 고객은 예정일이 있어도 대상에서 제외', async () => {
+    const T = await createTeam('재컨택 테스트');
+    const U = await createUser(T, 'rc@test.local', '관리자', 'admin', 'Passw0rd!!');
+    const t = await load('sample_4_template_filled.xlsx');
+    const r = await importRows(T, U, t.rows, autoMap(t.rows, t.header).mapping, '2026-12-07', 'xlsx');
+    expect(r.verification.ok).toBe(true);
+    expect(r.dncNew).toBe(1);
+    const ctx = await loadCtx(T);
+    expect(ctx.customers.filter(c => c.nextContactDate).map(c => c.nextContactDate).sort()).toEqual(['2026-12-05', '2026-12-20']); // 금지 고객 예정일은 지워짐
+    const f = followUps(ctx, '2026-12-07');
+    expect(f[0].nextContactDate).toBe('2026-12-05');
+    expect(f[0].due).toBe('overdue');
+    expect(f.some(c => c.dnc)).toBe(false);
+    const w = weekly(ctx, '2026-11-25');
+    expect(w.current.recontact).toBe(1);
+    expect(weekly(ctx, '2026-12-05').current.recontactDue).toBe(1);
+  });
+});

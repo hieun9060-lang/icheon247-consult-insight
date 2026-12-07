@@ -25,8 +25,8 @@ export async function GET(req: Request) {
       case 'report-html': return file(mdToHtml(directorReport(ctx, date, await listGuides(u.teamId)).markdown, `원장보고서 ${date}`), `원장보고서_${date}.html`, 'text/html');
       case 'weekly-csv': {
         const s = weeklySeries(ctx, date, 12);
-        return file(toCsv([['주차', '신규문의', '신규(추정)', '상담고객', '상담기록', '부재', '방문예약', '방문', '접수', '등록', '환불', '보류'],
-          ...s.map(w => [w.label, w.newInquiries, w.newInquiriesEstimated, w.activeCustomers, w.activities, w.no_answer, w.visit_booked, w.visited, w.applied, w.registered, w.refunded, w.hold])]), `주차별_${date}.csv`, 'text/csv');
+        return file(toCsv([['주차', '신규문의', '신규(추정)', '상담고객', '상담기록', '부재', '재컨택', '재컨택예정', '방문예약', '방문', '접수', '등록', '환불', '보류'],
+          ...s.map(w => [w.label, w.newInquiries, w.newInquiriesEstimated, w.activeCustomers, w.activities, w.no_answer, w.recontact, w.recontactDue, w.visit_booked, w.visited, w.applied, w.registered, w.refunded, w.hold])]), `주차별_${date}.csv`, 'text/csv');
       }
       case 'cumulative-csv': {
         const c = cumulative(ctx);
@@ -46,8 +46,8 @@ export async function GET(req: Request) {
       case 'followups-csv': {
         const f = followUps(ctx, todayKST());
         const up = new Map((await (await db()).all('SELECT id, last_upload_id, last_row FROM customers WHERE team_id = ?', u.teamId) as { id: number; last_upload_id: number; last_row: number }[]).map(r => [r.id, r]));
-        return file(toCsv([['가명ID', '현재상태', '최근활동일', '경과일', '접수경로', '원본 찾기(업로드#/데이터행)'],
-          ...f.map(c => [c.pseudo, c.currentStatusRaw || ACT_LABEL[c.currentStatus], c.lastActivityDate, c.idleDays, c.channel || '불명', `#${up.get(c.id)?.last_upload_id}/${up.get(c.id)?.last_row}행`])]), `다음상담대상_${todayKST()}.csv`, 'text/csv');
+        return file(toCsv([['가명ID', '현재상태', '재컨택예정일', '최근활동일', '경과일', '접수경로', '원본 찾기(업로드#/데이터행)'],
+          ...f.map(c => [c.pseudo, c.currentStatusRaw || ACT_LABEL[c.currentStatus], c.nextContactDate ?? '', c.lastActivityDate, c.idleDays, c.channel || '불명', `#${up.get(c.id)?.last_upload_id}/${up.get(c.id)?.last_row}행`])]), `다음상담대상_${todayKST()}.csv`, 'text/csv');
       }
       default: throw new HttpError(400, '알 수 없는 내보내기');
     }

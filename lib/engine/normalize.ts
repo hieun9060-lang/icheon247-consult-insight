@@ -3,7 +3,7 @@ import { maskText, normPhone, hmac } from './pii';
 import { parseDate, inferYear, dayDiff } from './dates';
 import { segment, Segment, conceptsIn } from './text';
 
-export type ActType = 'inquiry' | 'note' | 'no_answer' | 'visit_booked' | 'visited' | 'applied' | 'registered' | 'refunded' | 'hold' | 'dnc' | 'other';
+export type ActType = 'inquiry' | 'note' | 'no_answer' | 'visit_booked' | 'visited' | 'applied' | 'registered' | 'refunded' | 'hold' | 'recontact' | 'dnc' | 'other';
 
 export const STATUS_MAP: [RegExp, ActType][] = [
   [/(연락\s?금지|재컨택\s?금지|재연락\s?금지|수신\s?거부|연락\s?원치)/, 'dnc'],
@@ -17,7 +17,7 @@ export const STATUS_MAP: [RegExp, ActType][] = [
 ];
 export const ACT_LABEL: Record<ActType, string> = {
   inquiry: '최초 문의', note: '상담', no_answer: '부재', visit_booked: '방문 예약', visited: '방문 완료', applied: '접수',
-  registered: '등록', refunded: '환불', hold: '보류', dnc: '연락 금지', other: '기타',
+  registered: '등록', refunded: '환불', hold: '보류', recontact: '재컨택', dnc: '재컨택 금지', other: '기타',
 };
 export function statusType(raw: string): ActType {
   if (/^(상담\s?중|진행\s?중|신규)$/.test(raw.trim())) return 'note';
@@ -33,7 +33,8 @@ export function eventTypesIn(text: string): ActType[] {
   if (/(접수\s?(완료|함|하심)|원서\s?접수)/.test(text)) t.push('applied');
   if (/(등록\s?(완료|함|하심|확정)|결제\s?완료)/.test(text)) t.push('registered');
   if (/환불/.test(text)) t.push('refunded');
-  if (/(연락\s?(하지\s?말|원치\s?않|금지)|수신\s?거부|재연락\s?거부)/.test(text)) t.push('dnc');
+  if (/(연락\s?(하지\s?말|원치\s?않|금지)|수신\s?거부|재(연락|컨택)\s?(거부|금지|원치))/.test(text)) t.push('dnc');
+  else if (/(재컨택|재연락|재통화|재상담\s?전화|다시\s?(전화|연락)\s?(함|드림|드렸))/.test(text)) t.push('recontact');
   return t;
 }
 
@@ -46,7 +47,7 @@ export interface NormRecord {
   identKeys: string[];           // HMAC(연락처/고객번호)
   track: string; gender: string; schoolType: string; grade: string; channel: string;
   firstCounselor: string; assignee: string;
-  statusRaw: string; statusType: ActType; statusDate: string | null;
+  statusRaw: string; statusType: ActType; statusDate: string | null; recontactDate: string | null;
   firstInquiryDate: string | null; firstInquiryEstimated: boolean;
   activities: NormActivity[];
   masked: number; warnings: string[];
@@ -165,13 +166,16 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   }
   for (const a of activities) if (a.future) warnings.push(`기준일 이후 날짜 ${a.date} (연도 확인 필요)`);
   if (st === 'other') warnings.push(`알 수 없는 상태값 "${statusRaw}"`);
+  const rcRaw = get('recontact_date');
+  const rc = rcRaw ? parseDate(rcRaw, opts.ref) : null;
+  if (rcRaw && !rc) warnings.push(`재컨택 예정일 "${rcRaw}" 을(를) 날짜로 읽지 못함`);
 
   return {
     rowIndex, identKeys,
     track: get('track'), gender: get('gender'), schoolType: get('school_type'), grade: get('grade'),
     channel: get('channel').replace(/^[·\-]$/, ''),
     firstCounselor: get('first_counselor'), assignee: get('assignee'),
-    statusRaw, statusType: st, statusDate: sd?.date ?? null,
+    statusRaw, statusType: st, statusDate: sd?.date ?? null, recontactDate: rc?.date ?? null,
     firstInquiryDate, firstInquiryEstimated, activities, masked, warnings,
   };
 }

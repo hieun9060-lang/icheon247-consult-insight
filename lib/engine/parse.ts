@@ -88,6 +88,7 @@ const HEADER_KEYWORDS: [RegExp, FieldKey][] = [
   [/(성별)/, 'gender'],
   [/(학력|재학|졸업|구분|신분|N수|응시)/, 'school_type'],
   [/(경로|매체|유입|채널|접수방법|인지)/, 'channel'],
+  [/(재컨택|재연락|재통화|다음연락|팔로업|follow).*(예정|일|날짜)/i, 'recontact_date'],
   [/(최초|첫).*(문의|상담|접수).*(일|날짜)|(문의|접수)(일|일자|날짜)$/, 'first_inquiry_date'],
   [/(상태|결과|진행|단계|등록여부)(일|일자|날짜)/, 'status_date'],
   [/(등록일|등록일자|처리일)/, 'status_date'],

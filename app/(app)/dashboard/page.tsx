@@ -29,12 +29,16 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Kpi label="방문 완료" value={c.visited} delta={d.visited} />
         <Kpi label="등록" value={c.registered} delta={d.registered} />
       </div>
-      <div className="grid g5 section">
+      <div className="grid g3 section" style={{ gridTemplateColumns: 'repeat(6, minmax(0,1fr))' }}>
         <Kpi label="상담 기록 건수" value={c.activities} delta={d.activities} />
         <Kpi label="부재" value={c.no_answer} delta={d.no_answer} />
+        <Kpi label="재컨택(실시)" value={c.recontact} delta={d.recontact} />
         <Kpi label="접수" value={c.applied} delta={d.applied} />
         <Kpi label="보류" value={c.hold} delta={d.hold} />
         <Kpi label="환불" value={c.refunded} delta={d.refunded} />
+      </div>
+      <div className="grid g3 section">
+        <Kpi label="이번 주 재컨택 예정" value={c.recontactDue} delta={d.recontactDue} />
       </div>
       <p className="note">신규 문의는 <b>최초 문의일</b> 기준, 나머지는 해당 주의 <b>활동일</b> 기준(고객 수, 중복 제거). 이번 주 신규 중 {c.newInquiriesEstimated}명은 최초 문의일 칸이 없어 첫 기록일로 추정.</p>
       <div className="grid g2 section">

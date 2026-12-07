@@ -6,7 +6,7 @@ export type FieldKey =
   | 'track' | 'gender' | 'school_type' | 'grade'
   | 'channel' | 'first_inquiry_date'
   | 'first_counselor' | 'inquiry_summary' | 'consumer_question' | 'counselor_guidance'
-  | 'assignee' | 'status_date' | 'status' | 'history' | 'latest_note';
+  | 'assignee' | 'status_date' | 'status' | 'recontact_date' | 'history' | 'latest_note';
 
 export interface FieldDef { key: FieldKey; label: string; pii: boolean; hint: string }
 
@@ -31,7 +31,8 @@ export const FIELDS: FieldDef[] = [
   { key: 'counselor_guidance', label: '상담원 안내(별도 칸)', pii: false, hint: '' },
   { key: 'assignee', label: '담당자', pii: false, hint: '내부 직원' },
   { key: 'status_date', label: '상태 일자', pii: false, hint: 'MM/DD 가능' },
-  { key: 'status', label: '상태', pii: false, hint: '등록/환불/방문/접수/보류/부재/연락금지' },
+  { key: 'status', label: '상태', pii: false, hint: '등록/환불/방문/접수/보류/부재/재컨택금지' },
+  { key: 'recontact_date', label: '재컨택 예정일', pii: false, hint: '다음에 다시 연락할 날' },
   { key: 'history', label: '후속 상담 이력', pii: false, hint: '"12/5 상담원) 내용" 여러 줄' },
   { key: 'latest_note', label: '최근 메모', pii: false, hint: '"12/23 상담원) 내용"' },
 ];

@@ -6,18 +6,18 @@ import type { ActType } from './normalize';
 export interface Cust {
   id: number; pseudo: string; channel: string; track: string; gender: string; schoolType: string;
   firstInquiryDate: string | null; firstInquiryEstimated: boolean; lastActivityDate: string | null;
-  currentStatus: ActType; currentStatusRaw: string; dnc: boolean;
+  currentStatus: ActType; currentStatusRaw: string; dnc: boolean; nextContactDate?: string | null;
 }
 export interface Act { customerId: number; date: string | null; type: ActType; staff: string; source: string; text: string; segments: Segment[] }
 export interface Ctx { customers: Cust[]; activities: Act[]; concepts?: Concept[]; competitors?: string[] }
 
 export const MIN_N = 5; // 이보다 작으면 '표본 부족' 표시
 const UNKNOWN = '불명';
-const EVENT_TYPES: ActType[] = ['no_answer', 'visit_booked', 'visited', 'applied', 'registered', 'refunded', 'hold'];
+const EVENT_TYPES: ActType[] = ['no_answer', 'recontact', 'visit_booked', 'visited', 'applied', 'registered', 'refunded', 'hold'];
 
 export interface WeekMetrics {
   newInquiries: number; newInquiriesEstimated: number; activeCustomers: number; activities: number;
-  no_answer: number; visit_booked: number; visited: number; applied: number; registered: number; refunded: number; hold: number;
+  no_answer: number; recontact: number; recontactDue: number; visit_booked: number; visited: number; applied: number; registered: number; refunded: number; hold: number;
 }
 
 function metricsFor(ctx: Ctx, from: string, to: string): WeekMetrics {
@@ -27,7 +27,7 @@ function metricsFor(ctx: Ctx, from: string, to: string): WeekMetrics {
   const m: WeekMetrics = {
     newInquiries: newC.length, newInquiriesEstimated: newC.filter(c => c.firstInquiryEstimated).length,
     activeCustomers: new Set(acts.map(a => a.customerId)).size, activities: acts.length,
-    no_answer: 0, visit_booked: 0, visited: 0, applied: 0, registered: 0, refunded: 0, hold: 0,
+    no_answer: 0, recontact: 0, recontactDue: ctx.customers.filter(c => !c.dnc && inRange(c.nextContactDate ?? null)).length, visit_booked: 0, visited: 0, applied: 0, registered: 0, refunded: 0, hold: 0,
   };
   for (const t of EVENT_TYPES) (m as unknown as Record<string, number>)[t] = new Set(acts.filter(a => a.type === t).map(a => a.customerId)).size;
   return m;
@@ -221,12 +221,17 @@ function aeoCandidates(qc: { id: string; label: string; customers: number; menti
   }));
 }
 
-/** 다음 상담 대상: 미등록·연락금지 아님·최근 활동 후 경과일 기준 */
+/** 다음 상담 대상: 재컨택 금지 제외 · 미등록 · (재컨택 예정일 도래/임박 또는 보류·방문예약 또는 최근 활동 후 경과) */
 export function followUps(ctx: Ctx, today: string, staleDays = 7) {
   const reg = everHad(ctx, 'registered');
+  const soon = addDays(today, 3);
   return ctx.customers
-    .filter(c => !c.dnc && !reg.has(c.id) && c.currentStatus !== 'refunded')
-    .map(c => ({ ...c, idleDays: c.lastActivityDate ? dayDiff(today, c.lastActivityDate) : null }))
-    .filter(c => c.idleDays == null || c.idleDays >= staleDays || c.currentStatus === 'hold' || c.currentStatus === 'visit_booked')
-    .sort((a, b) => (b.idleDays ?? 999) - (a.idleDays ?? 999));
+    .filter(c => !c.dnc && c.currentStatus !== 'refunded' && (!reg.has(c.id) || (c.nextContactDate && c.nextContactDate <= soon)))
+    .map(c => ({ ...c, idleDays: c.lastActivityDate ? dayDiff(today, c.lastActivityDate) : null,
+      due: c.nextContactDate ? (c.nextContactDate < today ? 'overdue' : c.nextContactDate <= soon ? 'soon' : 'later') as 'overdue' | 'soon' | 'later' : null }))
+    .filter(c => c.due === 'overdue' || c.due === 'soon' || (c.due !== 'later' && (c.idleDays == null || c.idleDays >= staleDays || c.currentStatus === 'hold' || c.currentStatus === 'visit_booked')))
+    .sort((a, b) => {
+      const rank = (x: typeof a) => (x.due === 'overdue' ? 0 : x.due === 'soon' ? 1 : 2);
+      return rank(a) - rank(b) || (a.nextContactDate ?? '9').localeCompare(b.nextContactDate ?? '9') || (b.idleDays ?? 999) - (a.idleDays ?? 999);
+    });
 }

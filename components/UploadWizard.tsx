@@ -8,7 +8,7 @@ type Report = { uploadId: number; rowsRead: number; rowsSkipped: number; custome
   statusChanges: number; dncBlocked: number; dncNew: number; piiColumnsDropped: string[]; ignoredColumns: number; maskedInText: number; warnings: { row: number; msg: string }[];
   verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] } };
 const ROLE: Record<string, string> = { question: '고객 질문', guidance: '상담원 안내', event: '이벤트', note: '메모' };
-const TYPE: Record<string, string> = { inquiry: '최초 문의', note: '상담', no_answer: '부재', visit_booked: '방문 예약', visited: '방문 완료', applied: '접수', registered: '등록', refunded: '환불', hold: '보류', dnc: '연락 금지', other: '기타' };
+const TYPE: Record<string, string> = { inquiry: '최초 문의', note: '상담', no_answer: '부재', visit_booked: '방문 예약', visited: '방문 완료', applied: '접수', registered: '등록', refunded: '환불', hold: '보류', recontact: '재컨택', dnc: '재컨택 금지', other: '기타' };
 const METHOD: Record<string, string> = { preset: '이천247 상담일지(21열) 형식으로 인식', header: '첫 행 제목으로 인식', content: '내용 패턴으로 추정', manual: '직접 지정' };
 
 export function UploadWizard({ today }: { today: string }) {
@@ -89,7 +89,7 @@ export function UploadWizard({ today }: { today: string }) {
             <tr><td>읽은 행 / 건너뛴 행</td><td className="n">{rep.rowsRead} / {rep.rowsSkipped}</td></tr>
             <tr><td>신규 고객 / 기존 고객 갱신 / 파일 내 중복 병합</td><td className="n">{rep.customersNew} / {rep.customersUpdated} / {rep.duplicateRowsMerged}</td></tr>
             <tr><td>새 상담 기록 / 이미 있던 기록(중복 제외)</td><td className="n">{rep.activitiesInserted} / {rep.activitiesDuplicate}</td></tr>
-            <tr><td>상태 변경 / 신규 연락 금지 / 연락 금지 보호로 차단된 변경</td><td className="n">{rep.statusChanges} / {rep.dncNew} / {rep.dncBlocked}</td></tr>
+            <tr><td>상태 변경 / 신규 재컨택 금지 / 재컨택 금지 보호로 차단된 변경</td><td className="n">{rep.statusChanges} / {rep.dncNew} / {rep.dncBlocked}</td></tr>
             <tr><td>제거한 개인정보 열</td><td>{rep.piiColumnsDropped.join(', ') || '없음'} (+사용 안 함 {rep.ignoredColumns}열)</td></tr>
             <tr><td>본문에서 가린 개인정보</td><td className="n">{rep.maskedInText}곳</td></tr>
           </tbody></table>

@@ -36,7 +36,7 @@ async function saveTeam(fd: FormData) {
 }
 async function purge() {
   'use server'; const u = await requireUser('delete_data');
-  const r = await purgeExpired(u.teamId, undefined, u.id); back(`보존기간(${r.cutoff} 이전) 경과: 고객 ${r.customersDeleted}명 삭제, 연락 금지 ${r.dncKeptScrubbed}명은 보호 표시만 유지`, true);
+  const r = await purgeExpired(u.teamId, undefined, u.id); back(`보존기간(${r.cutoff} 이전) 경과: 고객 ${r.customersDeleted}명 삭제, 재컨택 금지 ${r.dncKeptScrubbed}명은 보호 표시만 유지`, true);
 }
 async function wipe(fd: FormData) {
   'use server'; const u = await requireUser('delete_data');
@@ -66,7 +66,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
               <form action={updateMember}><input type="hidden" name="id" value={m.id} /><input type="hidden" name="op" value="reset" /><button className="btn">비밀번호 초기화</button></form></div>}</td></tr>)}</tbody></table>
         <form action={addMember} className="row section"><input name="name" placeholder="이름" required /><input name="email" type="email" placeholder="이메일" required />
           <select name="role">{Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select><button className="btn primary">팀원 추가</button></form>
-        <p className="note">관리자: 전체 · 원장: 대시보드·보고서·회의(근거 문장 포함, 고객 목록 제외) · 상담팀: 업로드·고객 상태·회의 · 열람자: 집계 수치만. 연락 금지 해제와 데이터 삭제는 관리자만.</p>
+        <p className="note">관리자: 전체 · 원장: 대시보드·보고서·회의(근거 문장 포함, 고객 목록 제외) · 상담팀: 업로드·고객 상태·회의 · 열람자: 집계 수치만. 재컨택 금지 해제와 데이터 삭제는 관리자만.</p>
       </div>
       <form action={saveTeam} className="card section grid"><h2>분석·보존 설정</h2>
         <label className="f">보존기간(일) — 마지막 활동 후 이 기간이 지나면 삭제 대상<input type="number" name="retention" min={30} max={3650} defaultValue={Number(t.retention_days)} style={{ width: 120 }} /></label>
@@ -75,7 +75,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
         <p className="note">서버 설정: ALLOW_EXTERNAL_AI={ai.env ? 'true' : 'false'} · API 키 {ai.key ? '있음(서버 전용)' : '없음'} → 현재 {ai.enabled ? '허용됨' : '차단됨'}. 서버 설정이 꺼져 있으면 이 체크는 켤 수 없습니다.</p>
         <div><button className="btn primary">저장</button></div></form>
       <div className="card section grid"><h2>삭제</h2>
-        <p className="note">원본 파일은 저장하지 않습니다. 저장되는 것은 가명 고객, 개인정보를 가린 상담 문장, 연락처 해시뿐입니다. 연락 금지 고객은 재연락 방지를 위해 해시와 표시만 남깁니다.</p>
+        <p className="note">원본 파일은 저장하지 않습니다. 저장되는 것은 가명 고객, 개인정보를 가린 상담 문장, 연락처 해시뿐입니다. 재컨택 금지 고객은 재연락 방지를 위해 해시와 표시만 남깁니다.</p>
         <form action={purge}><button className="btn">보존기간 지난 데이터 지금 삭제</button></form>
         <form action={wipe} className="row"><input name="confirm" placeholder="‘전체 삭제’ 입력" /><button className="btn danger">팀 상담 데이터 전체 삭제</button></form>
       </div>
