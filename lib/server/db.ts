@@ -113,8 +113,11 @@ async function makeSqlite(file: string): Promise<Db> {
 
 // ---------- Postgres ----------
 const toPg = (s: string) => { let i = 0; return s.replace(/\?/g, () => `$${++i}`); };
-async function makePg(url: string): Promise<Db> {
+async function makePg(rawUrl: string): Promise<Db> {
   const { Pool, types } = await import('pg');
+  // 연결 문자열의 sslmode 가 아래 ssl 설정을 덮어써 풀러(pgbouncer) 인증서 오류가 나는 것을 막는다(전송은 계속 TLS 암호화)
+  let url = rawUrl;
+  try { const u = new URL(rawUrl); u.searchParams.delete('sslmode'); u.searchParams.delete('supa'); url = u.toString(); } catch { /* 그대로 사용 */ }
   types.setTypeParser(20, v => Number(v)); // BIGINT(COUNT 등) → number
   const pool = new Pool({ connectionString: url, max: Number(process.env.PG_POOL_MAX || 3), ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: false } });
   await pool.query(schema('pg'));
