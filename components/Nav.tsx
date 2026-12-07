@@ -11,7 +11,7 @@ export function Nav({ u }: { u: SessionUser }) {
       {L('/cumulative', '누적 현황')}
       {L('/insights', '인사이트 분석')}
       <div className="grp">보고·회의</div>
-      {can(u.role, 'view_evidence') && L('/report', '원장 보고서')}
+      {can(u.role, 'view_evidence') && L('/report', '보고서')}
       {can(u.role, 'meeting') && L('/meeting', '상담팀 회의·응대 가이드')}
       <div className="grp">데이터</div>
       {can(u.role, 'upload') && L('/upload', '상담 자료 업로드')}

@@ -26,12 +26,12 @@ export default async function Report({ searchParams }: { searchParams: Promise<R
   const ws = weekStart(date);
   const [ctx, guides, actions, notes] = await Promise.all([loadCtx(u.teamId), listGuides(u.teamId), listActions(u.teamId), getReportNotes(u.teamId, ws)]);
   const r = directorReport(ctx, date, guides, true, notes, actions.map(a => ({ title: String(a.title), owner: a.owner as string, due: a.due as string, status: String(a.status) })), todayKST());
-  const html = mdToHtml(r.markdown, '원장 보고서');
+  const html = mdToHtml(r.markdown, '보고서');
   const body = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'));
   const editable = can(u.role, 'meeting');
   return (
     <>
-      <div className="row noprint"><h1>원장 보고서</h1><div className="spacer" /><WeekPicker value={date} path="/report" /></div>
+      <div className="row noprint"><h1>보고서</h1><div className="spacer" /><WeekPicker value={date} path="/report" /></div>
       <div className="row noprint" style={{ margin: '8px 0 16px' }}>
         <a className="btn" href={`/api/export?kind=report-html&week=${date}`}>HTML 내려받기</a>
         <a className="btn" href={`/api/export?kind=report-md&week=${date}`}>Markdown 내려받기</a>
