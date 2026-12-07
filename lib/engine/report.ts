@@ -38,6 +38,11 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   L.push(`| 환불 | ${c.refunded} |`, '');
   L.push(`- 등록 대비 환불률: ${fmtRate(c.refundRate)}`);
   L.push(`- 접수 경로 불명 고객: ${c.unknownChannel}명 · 최초 문의일 추정 고객: ${c.estimatedFirstInquiry}명 · 재컨택 금지: ${c.dnc}명`, '');
+  if (c.recontactRounds.recorded) {
+    L.push('### 재컨택 차수별 결과', '', '| 차수 | 고객 | 이후 방문 | 이후 등록 | 이후 등록률 |', '|---|---:|---:|---:|---|');
+    for (const r of c.recontactRounds.rounds) L.push(`| ${r.round}차 | ${r.customers} | ${r.visitedAfter} | ${r.registeredAfter} | ${fmtRate(r.regRate)} |`);
+    L.push('');
+  }
   L.push('### 접수 경로별 등록률', '', '| 경로 | 고객 | 방문 | 등록 | 등록률 |', '|---|---:|---:|---:|---|');
   for (const b of c.byChannel) L.push(`| ${b.key} | ${b.customers} | ${b.visited} | ${b.registered} | ${fmtRate(b.regRate)} |`);
   L.push('', `## 5. 질문 주제별 등록률 (누적)`, '', '| 주제 | 물어본 고객 | 등록률 |', '|---|---:|---|');

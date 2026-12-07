@@ -47,7 +47,7 @@ export interface NormRecord {
   identKeys: string[];           // HMAC(연락처/고객번호)
   track: string; gender: string; schoolType: string; grade: string; channel: string;
   firstCounselor: string; assignee: string;
-  statusRaw: string; statusType: ActType; statusDate: string | null; recontactDate: string | null;
+  statusRaw: string; statusType: ActType; statusDate: string | null; recontactDate: string | null; recontactRounds: (string | null)[];
   firstInquiryDate: string | null; firstInquiryEstimated: boolean;
   activities: NormActivity[];
   masked: number; warnings: string[];
@@ -166,6 +166,16 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   }
   for (const a of activities) if (a.future) warnings.push(`기준일 이후 날짜 ${a.date} (연도 확인 필요)`);
   if (st === 'other') warnings.push(`알 수 없는 상태값 "${statusRaw}"`);
+  const recontactRounds: (string | null)[] = [];
+  (['recontact_1', 'recontact_2', 'recontact_3'] as FieldKey[]).forEach((k, i) => {
+    const raw = get(k);
+    const p = raw ? parseDate(raw, opts.ref) : null;
+    if (raw && !p) warnings.push(`재컨택 ${i + 1}차 "${raw}" 을(를) 날짜로 읽지 못함`);
+    recontactRounds.push(p?.date ?? null);
+    if (p) addAct({ date: p.date, dateInferred: p.inferred, future: p.future, staff: '', type: 'recontact', source: 'status', text: `재컨택 ${i + 1}차` });
+  });
+  for (let i = 1; i < 3; i++) if (recontactRounds[i] && recontactRounds[i - 1] && recontactRounds[i]! < recontactRounds[i - 1]!) warnings.push(`재컨택 ${i + 1}차 날짜가 ${i}차보다 이름`);
+  if (recontactRounds[1] && !recontactRounds[0]) warnings.push('재컨택 1차 없이 2차가 있음');
   const rcRaw = get('recontact_date');
   const rc = rcRaw ? parseDate(rcRaw, opts.ref) : null;
   if (rcRaw && !rc) warnings.push(`재컨택 예정일 "${rcRaw}" 을(를) 날짜로 읽지 못함`);
@@ -175,7 +185,7 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
     track: get('track'), gender: get('gender'), schoolType: get('school_type'), grade: get('grade'),
     channel: get('channel').replace(/^[·\-]$/, ''),
     firstCounselor: get('first_counselor'), assignee: get('assignee'),
-    statusRaw, statusType: st, statusDate: sd?.date ?? null, recontactDate: rc?.date ?? null,
+    statusRaw, statusType: st, statusDate: sd?.date ?? null, recontactDate: rc?.date ?? null, recontactRounds,
     firstInquiryDate, firstInquiryEstimated, activities, masked, warnings,
   };
 }

@@ -167,7 +167,16 @@ describe('재컨택', () => {
     expect(f[0].due).toBe('overdue');
     expect(f.some(c => c.dnc)).toBe(false);
     const w = weekly(ctx, '2026-11-25');
-    expect(w.current.recontact).toBe(1);
+    expect(w.current.recontact).toBe(2); // 11/25 재컨택: 차카타(이력·1차), 라마바(1차)
     expect(weekly(ctx, '2026-12-05').current.recontactDue).toBe(1);
+    const rr = cumulative(ctx).recontactRounds;
+    expect(rr.rounds.map(r => r.customers)).toEqual([4, 2, 1]);
+    expect(rr.rounds[0].registeredAfter).toBe(1);   // 1차(11/25) 이후 12/6 등록
+    expect(rr.rounds[1].registeredAfter).toBe(1);
+    expect(rr.rounds[2].dnc).toBe(1);
+    expect(rr.rounds[0].stoppedHere).toBe(2);
+    expect(rr.avgGapDays['1→2']).toBe(7);           // (7 + 7) / 2
+    const f2 = followUps(ctx, '2026-12-07');
+    expect(f2.find(c => c.nextContactDate === '2026-12-05')!.round).toBe(1);
   });
 });

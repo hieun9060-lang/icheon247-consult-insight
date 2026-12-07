@@ -6,7 +6,7 @@ import type { ActType } from './normalize';
 export interface Cust {
   id: number; pseudo: string; channel: string; track: string; gender: string; schoolType: string;
   firstInquiryDate: string | null; firstInquiryEstimated: boolean; lastActivityDate: string | null;
-  currentStatus: ActType; currentStatusRaw: string; dnc: boolean; nextContactDate?: string | null;
+  currentStatus: ActType; currentStatusRaw: string; dnc: boolean; nextContactDate?: string | null; recontactRounds?: (string | null)[];
 }
 export interface Act { customerId: number; date: string | null; type: ActType; staff: string; source: string; text: string; segments: Segment[] }
 export interface Ctx { customers: Cust[]; activities: Act[]; concepts?: Concept[]; competitors?: string[] }
@@ -96,7 +96,25 @@ export function cumulative(ctx: Ctx) {
     byChannel: breakdown(ctx, c => c.channel), byTrack: breakdown(ctx, c => c.track),
     byGender: breakdown(ctx, c => c.gender), bySchoolType: breakdown(ctx, c => c.schoolType),
     range: dateRange(ctx),
+    recontactRounds: recontactRounds(ctx),
   };
+}
+
+/** 재컨택 차수별: 그 차수까지 간 고객 중, 그 날짜 이후 방문·등록으로 이어진 고객 */
+export function recontactRounds(ctx: Ctx) {
+  const first = (t: ActType) => { const m = new Map<number, string>(); for (const a of ctx.activities) if (a.type === t && a.date) { const p = m.get(a.customerId); if (!p || a.date < p) m.set(a.customerId, a.date); } return m; };
+  const vis = first('visited'), vb = first('visit_booked'), reg = first('registered');
+  const rounds = [0, 1, 2].map(i => {
+    const cs = ctx.customers.filter(c => c.recontactRounds?.[i]);
+    const after = (m: Map<number, string>) => cs.filter(c => { const d = m.get(c.id); return d && d >= c.recontactRounds![i]!; }).length;
+    const stoppedHere = cs.filter(c => !c.recontactRounds?.[i + 1]);
+    return { round: i + 1, customers: cs.length, visitBookedAfter: after(vb), visitedAfter: after(vis), registeredAfter: after(reg),
+      regRate: rate(after(reg), cs.length), stoppedHere: stoppedHere.length, dnc: cs.filter(c => c.dnc).length };
+  });
+  const none = ctx.customers.filter(c => !c.recontactRounds?.some(Boolean));
+  const gaps = [1, 2].map(i => { const ds = ctx.customers.filter(c => c.recontactRounds?.[i - 1] && c.recontactRounds?.[i]).map(c => dayDiff(c.recontactRounds![i]!, c.recontactRounds![i - 1]!)); return ds.length ? Math.round(ds.reduce((a, b) => a + b, 0) / ds.length * 10) / 10 : null; });
+  return { rounds, noRecontact: { customers: none.length, regRate: rate(none.filter(c => reg.has(c.id)).length, none.length) }, avgGapDays: { '1→2': gaps[0], '2→3': gaps[1] },
+    recorded: ctx.customers.some(c => c.recontactRounds?.some(Boolean)) };
 }
 
 function dateRange(ctx: Ctx) {
@@ -228,6 +246,7 @@ export function followUps(ctx: Ctx, today: string, staleDays = 7) {
   return ctx.customers
     .filter(c => !c.dnc && c.currentStatus !== 'refunded' && (!reg.has(c.id) || (c.nextContactDate && c.nextContactDate <= soon)))
     .map(c => ({ ...c, idleDays: c.lastActivityDate ? dayDiff(today, c.lastActivityDate) : null,
+      round: (c.recontactRounds ?? []).reduce((m, d, i) => (d ? i + 1 : m), 0),
       due: c.nextContactDate ? (c.nextContactDate < today ? 'overdue' : c.nextContactDate <= soon ? 'soon' : 'later') as 'overdue' | 'soon' | 'later' : null }))
     .filter(c => c.due === 'overdue' || c.due === 'soon' || (c.due !== 'later' && (c.idleDays == null || c.idleDays >= staleDays || c.currentStatus === 'hold' || c.currentStatus === 'visit_booked')))
     .sort((a, b) => {

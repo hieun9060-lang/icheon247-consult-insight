@@ -143,7 +143,7 @@ describe('업로드용 양식', () => {
     expect(t.rows).toHaveLength(4);
     const m = autoMap(t.rows, t.header);
     expect(m.mapping).toEqual(['student_name', 'parent_name', 'student_phone', 'parent_phone', 'first_inquiry_date', 'channel', 'track', 'gender', 'school_type',
-      'consumer_question', 'counselor_guidance', 'first_counselor', 'status', 'status_date', 'recontact_date', 'history', 'assignee']);
+      'consumer_question', 'counselor_guidance', 'first_counselor', 'status', 'status_date', 'recontact_1', 'recontact_2', 'recontact_3', 'recontact_date', 'history', 'assignee']);
     const recs = t.rows.map((r, i) => normalizeRow(r, m.mapping, i, { secret: 's', ref: '2026-12-07' })!);
     expect(recs[0].firstInquiryDate).toBe('2026-11-29');
     expect(recs[0].firstInquiryEstimated).toBe(false);
@@ -157,5 +157,7 @@ describe('업로드용 양식', () => {
     expect(recs[0].recontactDate).toBe('2026-12-05');
     expect(recs[2].statusType).toBe('dnc');
     expect(recs[3].activities.find(a => a.date === '2026-11-25' && a.source === 'history')!.type).toBe('recontact');
+    expect(recs[2].recontactRounds).toEqual(['2026-11-15', '2026-11-22', '2026-12-05']);
+    expect(recs[1].activities.filter(a => a.type === 'recontact').map(a => a.date)).toEqual(['2026-11-25', '2026-12-02']);
   });
 });

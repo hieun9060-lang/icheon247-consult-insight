@@ -105,6 +105,9 @@ const HEADER_KEYWORDS: [RegExp, FieldKey][] = [
 export function headerKey(cell: string): FieldKey | null {
   const c = cell.replace(/[\s()]/g, '');
   if (!c || c.length > 20) return null;
+  // 재컨택 1차/2차/3차 (실시일)
+  const rd = c.match(/(?:재컨택|재연락|재통화|리콜)([123])차|([123])차(?:재컨택|재연락|재통화|리콜)/);
+  if (rd) return `recontact_${rd[1] ?? rd[2]}` as FieldKey;
   if (HEADER_ALIASES[c]) return HEADER_ALIASES[c];
   for (const [re, k] of HEADER_KEYWORDS) if (re.test(c)) return k;
   return null;

@@ -75,6 +75,8 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       // 원본에서 다시 찾을 수 있도록 '업로드 번호 + 데이터 행 번호'만 남긴다(개인정보 아님)
       await d.run('UPDATE customers SET last_upload_id = ?, last_row = ? WHERE id = ?', uploadId, r.rowIndex + 1, cid);
       // 재컨택 예정일: 파일에 값이 있으면 최신 파일 기준으로 갱신(칸을 비우면 예정 해제)
+      if (mapping.includes('recontact_1') || mapping.includes('recontact_2') || mapping.includes('recontact_3'))
+        await d.run('UPDATE customers SET recontact1 = COALESCE(?, recontact1), recontact2 = COALESCE(?, recontact2), recontact3 = COALESCE(?, recontact3) WHERE id = ?', r.recontactRounds[0], r.recontactRounds[1], r.recontactRounds[2], cid);
       if (mapping.includes('recontact_date')) await d.run('UPDATE customers SET next_contact_date = CASE WHEN dnc = 1 THEN NULL ELSE ? END WHERE id = ?', r.recontactDate, cid);
       for (const k of r.identKeys) if (!ident.has(k)) { ident.set(k, cid); pendingIdents.push([teamId, k, cid]); }
       seenThisUpload.add(cid); touched.add(cid);
@@ -185,6 +187,7 @@ export async function loadCtx(teamId: number): Promise<Ctx> {
     schoolType: String(r.school_type ?? ''), firstInquiryDate: (r.first_inquiry_date as string) ?? null, firstInquiryEstimated: !!n(r.first_inquiry_estimated),
     lastActivityDate: (r.last_activity_date as string) ?? null, currentStatus: r.current_status as ActType, currentStatusRaw: String(r.current_status_raw ?? ''), dnc: !!n(r.dnc),
     nextContactDate: (r.next_contact_date as string) ?? null,
+    recontactRounds: [r.recontact1, r.recontact2, r.recontact3].map(v => (v as string) ?? null),
   }));
   const activities: Act[] = (await d.all<Row>('SELECT customer_id, date, type, staff, source, text, segments_json FROM activities WHERE team_id = ?', teamId)).map(r => ({
     customerId: n(r.customer_id), date: (r.date as string) ?? null, type: r.type as ActType, staff: String(r.staff ?? ''), source: String(r.source),
