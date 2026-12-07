@@ -46,8 +46,8 @@ export async function GET(req: Request) {
       case 'followups-csv': {
         const f = followUps(ctx, todayKST());
         const up = new Map((await (await db()).all('SELECT id, last_upload_id, last_row FROM customers WHERE team_id = ?', u.teamId) as { id: number; last_upload_id: number; last_row: number }[]).map(r => [r.id, r]));
-        return file(toCsv([['가명ID', '현재상태', '재컨택차수', '재컨택예정일', '최근활동일', '경과일', '접수경로', '원본 찾기(업로드#/데이터행)'],
-          ...f.map(c => [c.pseudo, c.currentStatusRaw || ACT_LABEL[c.currentStatus], c.round ? `${c.round}차` : '', c.nextContactDate ?? '', c.lastActivityDate, c.idleDays, c.channel || '불명', `#${up.get(c.id)?.last_upload_id}/${up.get(c.id)?.last_row}행`])]), `다음상담대상_${todayKST()}.csv`, 'text/csv');
+        return file(toCsv([['가명ID', '현재상태', '재컨택횟수', '마지막재컨택결과', '재컨택예정일', '최근활동일', '경과일', '접수경로', '원본 찾기(업로드#/데이터행)'],
+          ...f.map(c => [c.pseudo, c.currentStatusRaw || ACT_LABEL[c.currentStatus], c.round || '', c.lastRecontact?.outcome ?? '', c.nextContactDate ?? '', c.lastActivityDate, c.idleDays, c.channel || '불명', `#${up.get(c.id)?.last_upload_id}/${up.get(c.id)?.last_row}행`])]), `다음상담대상_${todayKST()}.csv`, 'text/csv');
       }
       default: throw new HttpError(400, '알 수 없는 내보내기');
     }

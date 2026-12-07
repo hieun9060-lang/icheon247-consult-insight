@@ -4,6 +4,7 @@ import { weekly, weeklySeries } from '../../../lib/engine/analyze';
 import { addDays } from '../../../lib/engine/dates';
 import { BarList, Trend } from '../../../components/Charts';
 import { Kpi, Evidence, WeekPicker } from '../../../components/Ui';
+import { RecontactPanel } from '../../../components/Recontact';
 import Link from 'next/link';
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -61,6 +62,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <div className="card"><h2>타 기숙·브랜드 비교 언급</h2><BarList items={w.insights.competitors.map(h => ({ label: h.key, value: h.customers }))} empty="이번 주 없음" />
           <Evidence u={u} items={w.insights.competitors.flatMap(h => h.evidence)} /></div>
       </div>
+      <RecontactPanel r={w.recontact} u={u} scope="week" />
     </>
   );
 }

@@ -2,6 +2,7 @@ import { weekStart, addDays, weekLabel, dayDiff } from './dates';
 import { DEFAULT_CONCEPTS, Concept, DEFAULT_COMPETITORS } from './lexicon';
 import { conceptsIn, competitorsIn, sentimentOf, holdReasons, promoMentions, speakerOf, Segment, Sentiment } from './text';
 import type { ActType } from './normalize';
+import { recontactAnalysis, recontactStatus } from './recontact';
 
 export interface Cust {
   id: number; pseudo: string; course?: string; recontactKind?: string; channel: string; track: string; gender: string; schoolType: string;
@@ -41,7 +42,7 @@ export function weekly(ctx: Ctx, anyDateInWeek: string) {
   const newC = ctx.customers.filter(c => c.firstInquiryDate && c.firstInquiryDate >= ws && c.firstInquiryDate <= we);
   const channels = countBy(newC.map(c => c.channel || UNKNOWN));
   const sub: Ctx = { ...ctx, activities: ctx.activities.filter(a => a.date && a.date >= ws && a.date <= we) };
-  return { weekStart: ws, weekEnd: we, label: weekLabel(ws), prevLabel: weekLabel(ps), current: cur, previous: prev, delta, channels, insights: insights(sub) };
+  return { weekStart: ws, weekEnd: we, label: weekLabel(ws), prevLabel: weekLabel(ps), current: cur, previous: prev, delta, channels, insights: insights(sub), recontact: recontactAnalysis(ctx, ws, we) };
 }
 
 export function weeklySeries(ctx: Ctx, endDate: string, weeks = 8) {
@@ -96,25 +97,8 @@ export function cumulative(ctx: Ctx) {
     byChannel: breakdown(ctx, c => c.channel), byTrack: breakdown(ctx, c => c.track),
     byGender: breakdown(ctx, c => c.gender), byCourse: breakdown(ctx, c => c.course ?? ''), byRecontactKind: breakdown(ctx, c => c.recontactKind ?? ''), bySchoolType: breakdown(ctx, c => c.schoolType),
     range: dateRange(ctx),
-    recontactRounds: recontactRounds(ctx),
+    recontact: recontactAnalysis(ctx),
   };
-}
-
-/** 재컨택 차수별: 그 차수까지 간 고객 중, 그 날짜 이후 방문·등록으로 이어진 고객 */
-export function recontactRounds(ctx: Ctx) {
-  const first = (t: ActType) => { const m = new Map<number, string>(); for (const a of ctx.activities) if (a.type === t && a.date) { const p = m.get(a.customerId); if (!p || a.date < p) m.set(a.customerId, a.date); } return m; };
-  const vis = first('visited'), vb = first('visit_booked'), reg = first('registered');
-  const rounds = [0, 1, 2].map(i => {
-    const cs = ctx.customers.filter(c => c.recontactRounds?.[i]);
-    const after = (m: Map<number, string>) => cs.filter(c => { const d = m.get(c.id); return d && d >= c.recontactRounds![i]!; }).length;
-    const stoppedHere = cs.filter(c => !c.recontactRounds?.[i + 1]);
-    return { round: i + 1, customers: cs.length, visitBookedAfter: after(vb), visitedAfter: after(vis), registeredAfter: after(reg),
-      regRate: rate(after(reg), cs.length), stoppedHere: stoppedHere.length, dnc: cs.filter(c => c.dnc).length };
-  });
-  const none = ctx.customers.filter(c => !c.recontactRounds?.some(Boolean));
-  const gaps = [1, 2].map(i => { const ds = ctx.customers.filter(c => c.recontactRounds?.[i - 1] && c.recontactRounds?.[i]).map(c => dayDiff(c.recontactRounds![i]!, c.recontactRounds![i - 1]!)); return ds.length ? Math.round(ds.reduce((a, b) => a + b, 0) / ds.length * 10) / 10 : null; });
-  return { rounds, noRecontact: { customers: none.length, regRate: rate(none.filter(c => reg.has(c.id)).length, none.length) }, avgGapDays: { '1→2': gaps[0], '2→3': gaps[1] },
-    recorded: ctx.customers.some(c => c.recontactRounds?.some(Boolean)) };
 }
 
 function dateRange(ctx: Ctx) {
@@ -242,11 +226,12 @@ function aeoCandidates(qc: { id: string; label: string; customers: number; menti
 /** 다음 상담 대상: 재컨택 금지 제외 · 미등록 · (재컨택 예정일 도래/임박 또는 보류·방문예약 또는 최근 활동 후 경과) */
 export function followUps(ctx: Ctx, today: string, staleDays = 7) {
   const reg = everHad(ctx, 'registered');
+  const rs = recontactStatus(ctx);
   const soon = addDays(today, 3);
   return ctx.customers
     .filter(c => !c.dnc && c.currentStatus !== 'refunded' && (!reg.has(c.id) || (c.nextContactDate && c.nextContactDate <= soon)))
     .map(c => ({ ...c, idleDays: c.lastActivityDate ? dayDiff(today, c.lastActivityDate) : null,
-      round: (c.recontactRounds ?? []).reduce((m, d, i) => (d ? i + 1 : m), 0),
+      round: rs.get(c.id)?.rounds ?? 0, lastRecontact: rs.get(c.id)?.last ?? null,
       due: c.nextContactDate ? (c.nextContactDate < today ? 'overdue' : c.nextContactDate <= soon ? 'soon' : 'later') as 'overdue' | 'soon' | 'later' : null }))
     .filter(c => c.due === 'overdue' || c.due === 'soon' || (c.due !== 'later' && (c.idleDays == null || c.idleDays >= staleDays || c.currentStatus === 'hold' || c.currentStatus === 'visit_booked')))
     .sort((a, b) => {

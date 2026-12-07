@@ -152,26 +152,39 @@ describe('외부 AI 기본 차단', () => {
   });
 });
 
-describe('재컨택', () => {
-  it('예정일 · 발신만 재컨택 집계 · 차수별 결과 · 금지 고객 제외', async () => {
+describe('재컨택 이력 누적(시트에서 재컨택일을 덮어써도)', () => {
+  it('업로드마다 재컨택일·구분을 쌓아 차수와 결과를 분석', async () => {
     const T = await createTeam('재컨택 테스트');
     const U = await createUser(T, 'rc@test.local', '관리자', 'admin', 'Passw0rd!!');
-    const t = await load('sample_4_template_filled.xlsx');
-    const r = await importRows(T, U, t.rows, autoMap(t.rows, t.header).mapping, '2026-12-07', 'xlsx');
-    expect(r.verification.ok).toBe(true);
-    expect(r.dncNew).toBe(1);
+    const t1 = await load('sample_4_template_filled.xlsx');
+    const r1 = await importRows(T, U, t1.rows, autoMap(t1.rows, t1.header).mapping, '2026-11-30', 'xlsx');
+    const t2 = await load('sample_5_template_week2.xlsx');
+    const r2 = await importRows(T, U, t2.rows, autoMap(t2.rows, t2.header).mapping, '2026-12-07', 'xlsx');
+    expect(r1.verification.ok && r2.verification.ok).toBe(true);
+    expect(r2.customersNew).toBe(0);
+    expect(r2.dncNew).toBe(1);
     const ctx = await loadCtx(T);
+    const { recontactEvents } = await import('../lib/engine/recontact');
+    const ev = recontactEvents(ctx);
+    const byPseudoRounds = [...ev.values()].map(e => e.map(x => `${x.round}:${x.date}:${x.outcome}`));
+    // T-001: 11/24 부재(1차) → 11/29 타학원(2차)  (시트에선 11/24가 덮어써졌지만 앱엔 남음)
+    expect(byPseudoRounds).toContainEqual(['1:2026-11-24:부재', '2:2026-11-29:타학원']);
+    // T-002: 11/24 성적 발표 후 → 12/1 부재(발신 칸) → 12/5 방문 예약(구분 칸이 우선)
+    expect(byPseudoRounds).toContainEqual(['1:2026-11-24:성적 발표 후', '2:2026-12-01:부재', '3:2026-12-05:방문·방문예약']);
+    // T-003: 같은 날짜가 두 번 올라와도 1건
+    expect(byPseudoRounds).toContainEqual(['1:2026-11-24:등록']);
+    const rc = cumulative(ctx).recontact;
+    expect(rc.events).toBe(6);
+    expect(rc.customers).toBe(3);
+    expect(rc.competitors).toEqual([{ key: '메가스터디', n: 1 }]);
+    expect(rc.rounds[0].customers).toBe(3);
+    expect(rc.rounds[0].registeredAfter).toBe(1);
+    expect(rc.latestOutcomes.find(o => o.key === '타학원')!.n).toBe(1);
+    // 재컨택 금지(재컨택 구분 '재컨택 거부')는 재컨택 건수가 아니라 금지로 처리되고 대상에서 제외
     const f = followUps(ctx, '2026-12-07');
     expect(f.some(c => c.dnc)).toBe(false);
-    expect(weekly(ctx, '2026-12-02').current.recontact).toBe(3); // 12/1(T-001), 12/2(T-002 2차·발신), 11/30~12/6 주
-    const rr = cumulative(ctx).recontactRounds;
-    expect(rr.rounds.map(x => x.customers)).toEqual([4, 2, 1]);
-    expect(rr.rounds[0].registeredAfter).toBe(2);   // T-002(12/6), T-004(11/26 등록, 1차 11/25)
-    expect(rr.rounds[2].dnc).toBe(1);
-    const c = cumulative(ctx);
-    expect(c.byCourse.find(b => b.key === '밀착')!.registered).toBe(1);
-    expect(c.funnel.find(x => x.key === 'visited')!.n).toBe(2);
-    expect(c.refunded).toBe(1);
-    expect(c.byRecontactKind.find(b => b.key === '1차')!.customers).toBe(2);
+    expect(f.find(c => c.round === 3)!.lastRecontact!.outcome).toBe('방문·방문예약');
+    const w = weekly(ctx, '2026-12-03');
+    expect(w.recontact.events).toBe(2); // 12/1, 12/5
   });
 });

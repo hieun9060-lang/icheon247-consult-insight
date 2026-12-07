@@ -40,7 +40,7 @@ export function eventTypesIn(text: string): ActType[] {
 }
 
 export interface NormActivity {
-  date: string | null; dateInferred: boolean; future: boolean; staff: string; type: ActType; source: 'summary' | 'history' | 'latest' | 'status' | 'visit';
+  date: string | null; dateInferred: boolean; future: boolean; staff: string; type: ActType; source: 'summary' | 'history' | 'latest' | 'status' | 'visit' | 'recontact';
   text: string; segments: Segment[]; hash: string;
 }
 export interface NormRecord {
@@ -104,7 +104,7 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
 
   const activities: NormActivity[] = [];
   const addAct = (a: Omit<NormActivity, 'hash' | 'segments'>) => {
-    const segs: Segment[] = a.source === 'status' ? [{ text: a.text, role: 'event' }] : segment(a.text);
+    const segs: Segment[] = a.source === 'status' || a.source === 'recontact' ? [{ text: a.text, role: 'event' }] : segment(a.text);
     const hash = hmac(opts.secret, ['act', a.date, a.staff, a.source === 'status' ? a.type : '', a.text.replace(/\s/g, '')].join('|'));
     if (activities.some(x => x.hash === hash)) return;
     activities.push({ ...a, segments: segs, hash });
@@ -136,8 +136,10 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   // 재컨택: 재컨택일 + 구분(1차/2차/3차) → 차수 날짜, 발신 내용은 재컨택으로 집계, 수신(재상담)은 상담으로만 기록
   const ro = get('recontact_on') ? parseDate(get('recontact_on'), opts.ref) : null;
   if (get('recontact_on') && !ro) warnings.push(`재컨택일 "${get('recontact_on')}" 을(를) 날짜로 읽지 못함`);
-  const roundNo = Number((get('recontact_round').match(/([1-9])\s*차/) ?? [])[1] ?? 0);
-  if (ro) addAct({ date: ro.date, dateInferred: ro.inferred, future: ro.future, staff: '', type: 'recontact', source: 'status', text: roundNo ? `재컨택 ${roundNo}차` : '재컨택' });
+  // 재컨택일 + 재컨택 구분(결과): 업로드할 때마다 그 시점의 값을 기록 → 시트에서 덮어써도 앱에 이력이 쌓임
+  const rkind = mask(get('recontact_round'));
+  if (ro) addAct({ date: ro.date, dateInferred: ro.inferred, future: ro.future, staff: '', type: /금지|거부/.test(rkind) ? 'dnc' : 'recontact', source: 'recontact', text: `재컨택 결과: ${rkind || '(구분 없음)'}` });
+  if (!ro && rkind) warnings.push('재컨택 구분은 있는데 재컨택일이 없음');
   for (const e of splitEntries(get('recontact_out'), opts.ref)) {
     const text = mask(e.text); const t = eventTypesIn(text);
     addAct({ date: e.date ?? ro?.date ?? null, dateInferred: e.date ? e.inferred : !!ro?.inferred, future: e.future, staff: e.staff, type: t.includes('dnc') ? 'dnc' : 'recontact', source: 'history', text });
@@ -200,12 +202,11 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   for (const a of activities) if (a.future) warnings.push(`기준일 이후 날짜 ${a.date} (연도 확인 필요)`);
   if (st === 'other') warnings.push(`알 수 없는 상태값 "${statusRaw}"`);
   const recontactRounds: (string | null)[] = [];
-  const fromRound = (i: number) => (ro && roundNo === i + 1 ? ro.date : null);
   (['recontact_1', 'recontact_2', 'recontact_3'] as FieldKey[]).forEach((k, i) => {
     const raw = get(k);
     const p = raw ? parseDate(raw, opts.ref) : null;
     if (raw && !p) warnings.push(`재컨택 ${i + 1}차 "${raw}" 을(를) 날짜로 읽지 못함`);
-    recontactRounds.push(p?.date ?? fromRound(i));
+    recontactRounds.push(p?.date ?? null);
     if (p) addAct({ date: p.date, dateInferred: p.inferred, future: p.future, staff: '', type: 'recontact', source: 'status', text: `재컨택 ${i + 1}차` });
   });
   for (let i = 1; i < 3; i++) if (recontactRounds[i] && recontactRounds[i - 1] && recontactRounds[i]! < recontactRounds[i - 1]!) warnings.push(`재컨택 ${i + 1}차 날짜가 ${i}차보다 이름`);

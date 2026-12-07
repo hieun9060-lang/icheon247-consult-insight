@@ -38,11 +38,17 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   L.push(`| 환불 | ${c.refunded} |`, '');
   L.push(`- 등록 대비 환불률: ${fmtRate(c.refundRate)}`);
   L.push(`- 접수 경로 불명 고객: ${c.unknownChannel}명 · 최초 문의일 추정 고객: ${c.estimatedFirstInquiry}명 · 재컨택 금지: ${c.dnc}명`, '');
-  if (c.recontactRounds.recorded) {
-    L.push('### 재컨택 차수별 결과', '', '| 차수 | 고객 | 이후 방문 | 이후 등록 | 이후 등록률 |', '|---|---:|---:|---:|---|');
-    for (const r of c.recontactRounds.rounds) L.push(`| ${r.round}차 | ${r.customers} | ${r.visitedAfter} | ${r.registeredAfter} | ${fmtRate(r.regRate)} |`);
+  const rc = c.recontact;
+  if (rc.recorded) {
+    L.push('### 재컨택 결과 (누적)', '', `- 재컨택 ${rc.events}건 · 고객 ${rc.customers}명 · 재컨택한 고객 등록률 ${fmtRate(rc.regRecontacted)} / 재컨택 없는 고객 ${fmtRate(rc.regNotRecontacted)}`);
+    L.push(`- 결과: ${rc.outcomes.map(o => `${o.key} ${o.n}`).join(', ')}`);
+    if (rc.competitors.length) L.push(`- 타학원: ${rc.competitors.map(x => `${x.key} ${x.n}`).join(', ')}`);
+    L.push('', '| 차수 | 고객 | 이후 방문 | 이후 등록 | 이후 등록률 |', '|---|---:|---:|---:|---|');
+    for (const r of rc.rounds) L.push(`| ${r.round} | ${r.customers} | ${r.visitAfter} | ${r.registeredAfter} | ${fmtRate(r.regRate)} |`);
     L.push('');
   }
+  const wr = w.recontact;
+  if (wr.recorded) L.splice(L.indexOf('## 4. 누적 현황'), 0, '### 이번 주 재컨택', '', `- ${wr.events}건(고객 ${wr.customers}명): ${wr.outcomes.map(o => `${o.key} ${o.n}`).join(', ')}`, '');
   L.push('### 접수 경로별 등록률', '', '| 경로 | 고객 | 방문 | 등록 | 등록률 |', '|---|---:|---:|---:|---|');
   for (const b of c.byChannel) L.push(`| ${b.key} | ${b.customers} | ${b.visited} | ${b.registered} | ${fmtRate(b.regRate)} |`);
   L.push('', `## 5. 질문 주제별 등록률 (누적)`, '', '| 주제 | 물어본 고객 | 등록률 |', '|---|---:|---|');
