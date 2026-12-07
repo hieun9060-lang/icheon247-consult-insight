@@ -161,10 +161,7 @@ describe('재컨택', () => {
     expect(r.verification.ok).toBe(true);
     expect(r.dncNew).toBe(1);
     const ctx = await loadCtx(T);
-    expect(ctx.customers.filter(c => c.nextContactDate).map(c => c.nextContactDate).sort()).toEqual(['2026-12-05', '2026-12-20']);
     const f = followUps(ctx, '2026-12-07');
-    expect(f[0].nextContactDate).toBe('2026-12-05');
-    expect(f[0].due).toBe('overdue');
     expect(f.some(c => c.dnc)).toBe(false);
     expect(weekly(ctx, '2026-12-02').current.recontact).toBe(3); // 12/1(T-001), 12/2(T-002 2차·발신), 11/30~12/6 주
     const rr = cumulative(ctx).recontactRounds;
@@ -175,5 +172,6 @@ describe('재컨택', () => {
     expect(c.byCourse.find(b => b.key === '밀착')!.registered).toBe(1);
     expect(c.funnel.find(x => x.key === 'visited')!.n).toBe(2);
     expect(c.refunded).toBe(1);
+    expect(c.byRecontactKind.find(b => b.key === '1차')!.customers).toBe(2);
   });
 });

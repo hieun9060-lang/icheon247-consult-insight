@@ -42,6 +42,7 @@ export default async function Cumulative() {
         <p className="note">‘이후’는 그 차수 재컨택 날짜 당일 또는 그 뒤에 일어난 방문·등록입니다. 평균 간격: 1차→2차 {c.recontactRounds.avgGapDays['1→2'] ?? '불명'}일, 2차→3차 {c.recontactRounds.avgGapDays['2→3'] ?? '불명'}일.</p></>}
       </div>
       <div className="grid section"><Breakdown title="상담 구분(접수 경로)별" rows={c.byChannel} /></div>
+      {c.byRecontactKind.some(b => b.key !== '불명') && <div className="grid section"><Breakdown title="재컨택 구분별" rows={c.byRecontactKind} /></div>}
       <div className="grid g2 section"><Breakdown title="코스픽(기본/표준/밀착)별" rows={c.byCourse} /><Breakdown title="계열·반별" rows={c.byTrack} /></div>
       <div className="grid g2 section"><Breakdown title="학력 구분별" rows={c.bySchoolType} /></div>
       <div className="grid section"><Breakdown title="성별(숙소 수요 참고)" rows={c.byGender} /></div>

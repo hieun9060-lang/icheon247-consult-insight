@@ -44,7 +44,7 @@ export const FIELDS: FieldDef[] = [
   { key: 'visit_counselor', label: '방문 상담자', pii: false, hint: '내부 직원' },
   { key: 'visit_summary', label: '방문 상담 내용', pii: false, hint: '질문/안내 자동 분리' },
   { key: 'recontact_on', label: '재컨택일', pii: false, hint: '가장 최근 재컨택한 날' },
-  { key: 'recontact_round', label: '재컨택 구분(차수)', pii: false, hint: '1차/2차/3차' },
+  { key: 'recontact_round', label: '재컨택 구분', pii: false, hint: '구분별 결과 분석(1차/2차 등이면 재컨택일과 묶어 차수로도 사용)' },
   { key: 'recontact_out', label: '재컨택 발신(반영)', pii: false, hint: '우리가 건 재컨택 — 재컨택으로 집계' },
   { key: 'recontact_in', label: '재컨택 수신(재상담, 미반영)', pii: false, hint: '고객이 다시 건 상담 — 재컨택으로 세지 않음' },
   { key: 'register_date', label: '최신 등록일', pii: false, hint: '등록한 날' },

@@ -44,7 +44,7 @@ export interface NormActivity {
   text: string; segments: Segment[]; hash: string;
 }
 export interface NormRecord {
-  rowIndex: number; course: string;
+  rowIndex: number; course: string; recontactKind: string;
   identKeys: string[];           // HMAC(연락처/고객번호)
   track: string; gender: string; schoolType: string; grade: string; channel: string;
   firstCounselor: string; assignee: string;
@@ -216,7 +216,7 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
 
   return {
     rowIndex, identKeys,
-    track: get('track'), course: get('course'), gender: get('gender'), schoolType: get('school_type'), grade: get('grade'),
+    track: get('track'), course: get('course'), recontactKind: get('recontact_round'), gender: get('gender'), schoolType: get('school_type'), grade: get('grade'),
     channel: get('channel').replace(/^[·\-]$/, ''),
     firstCounselor: get('first_counselor'), assignee: get('assignee'),
     statusRaw, statusType: st, statusDate: sd?.date ?? null, recontactDate: rc?.date ?? null, recontactRounds,

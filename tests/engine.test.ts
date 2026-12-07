@@ -145,12 +145,13 @@ describe('업로드용 양식(마스터 시트 순서)', () => {
     expect(m.method).toBe('master');
     expect(m.mapping).toEqual(['customer_id', 'first_inquiry_date', 'channel', 'status', 'visit_date', 'track', 'student_name', 'gender', 'student_phone',
       'parent_name', 'parent_phone', 'parent_name', 'parent_phone', 'first_counselor', 'inquiry_summary', 'visit_counselor', 'visit_summary',
-      'recontact_1', 'recontact_2', 'recontact_3', 'recontact_date', 'recontact_out', 'recontact_in', 'register_date', 'course', 'latest_note', 'latest_note', 'cancel_date']);
+      'recontact_1', 'recontact_2', 'recontact_3', 'recontact_round', 'recontact_out', 'recontact_in', 'register_date', 'course', 'latest_note', 'latest_note', 'cancel_date']);
     const recs = t.rows.map((r, i) => normalizeRow(r, m.mapping, i, { secret: 's', ref: '2026-12-07' })!);
     expect(recs[0].identKeys).toHaveLength(3); // 상담번호 + 학생번호 + 대표보호자 번호
     expect(recs[0].firstInquiryDate).toBe('2026-11-29');
     expect(recs[0].statusType).toBe('visit_booked');
-    expect(recs[0].recontactDate).toBe('2026-12-05');
+    expect(recs[0].recontactKind).toBe('1차');
+    expect(recs[0].recontactRounds).toEqual(['2026-12-01', null, null]);
     const t0 = recs[0].activities.map(a => `${a.date}:${a.type}:${a.source}`);
     expect(t0).toContain('2026-12-01:recontact:history');   // 발신 → 재컨택
     expect(t0).toContain('2026-12-03:note:history');        // 수신(재상담) → 재컨택 아님
