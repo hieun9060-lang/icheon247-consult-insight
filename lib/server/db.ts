@@ -118,6 +118,10 @@ async function makePg(url: string): Promise<Db> {
   types.setTypeParser(20, v => Number(v)); // BIGINT(COUNT 등) → number
   const pool = new Pool({ connectionString: url, max: Number(process.env.PG_POOL_MAX || 3), ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: false } });
   await pool.query(schema('pg'));
+  // Supabase 등은 public 스키마를 공개 API(anon 키)로 노출할 수 있으므로 모든 테이블에 RLS 를 켜서 차단한다.
+  // 앱은 테이블 소유자(서버 전용 DATABASE_URL)로 접속하므로 영향 없음.
+  await pool.query(['teams','users','sessions','uploads','customers','identifiers','activities','status_history','meetings','guides','actions','audit']
+    .map(t => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`).join('\n'));
   type Q = { query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount: number | null }> };
   const wrap = (c: Q, inTx: boolean): Db => ({
     kind: 'pg',
