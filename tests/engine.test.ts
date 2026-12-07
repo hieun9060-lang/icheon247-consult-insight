@@ -92,3 +92,43 @@ describe('회귀', () => {
     expect(maskText('학부모님 더 이상 연락하지 말아 달라고 하심', []).text).toBe('학부모님 더 이상 연락하지 말아 달라고 하심');
   });
 });
+
+describe('실데이터 형태 회귀', () => {
+  it('상담 내용 칸 중간의 "12/1 상담원)" 은 이력으로 분리되고 상담원 이름이 질문에 섞이지 않는다', () => {
+    const row = Array(21).fill('');
+    row[0] = '가나다'; row[7] = '010-0000-1234';
+    row[14] = '개강일정 문의 / 12/1 상담라) 무시험 면접전형이 가능한지 문의';
+    const r = normalizeRow(row, PRESET_ICHEON_21, 0, { secret: 't', ref: REF })!;
+    const all = r.activities.flatMap(a => a.segments.map(s => s.text)).join('|');
+    expect(all).not.toContain('상담라)');
+    expect(r.activities.some(a => a.date === '2026-12-01' && a.staff === '상담라')).toBe(true);
+    expect(r.activities.find(a => a.type === 'inquiry')!.segments.map(s => s.text)).toEqual(['개강일정 문의']);
+  });
+  it('이력 칸 첫 날짜 앞의 내용도 보존', () => {
+    const e = splitEntries('신규 문의\n12/5 상담가) 부재', REF);
+    expect(e[0]).toMatchObject({ date: null, text: '신규 문의' });
+    expect(e[1].date).toBe('2026-12-05');
+  });
+  it('주제어 없는 접수 메모는 고객 질문으로 세지 않는다', () => {
+    const row = Array(21).fill(''); row[0] = '가나다'; row[7] = '010-0000-1235';
+    row[14] = '2학년 1학기 마치고 휴학중 / 기숙사 문의';
+    const r = normalizeRow(row, PRESET_ICHEON_21, 0, { secret: 't', ref: REF })!;
+    const seg = r.activities.find(a => a.type === 'inquiry')!.segments;
+    expect(seg.find(s => s.text.includes('휴학'))!.role).toBe('note');
+    expect(seg.find(s => s.text.includes('기숙사'))!.role).toBe('question');
+  });
+});
+
+describe('제목 행 인식', () => {
+  it('제목이 별칭과 조금 달라도, 위에 안내 행이 있어도, 중간에 반복돼도 처리', async () => {
+    const { parseInput } = await import('../lib/engine/parse');
+    const { autoMap } = await import('../lib/engine/mapping');
+    const hdr = ['No', '학생 성명', '계열', '성별', '학력구분', '생년월일', '학생 휴대폰', '학부모 성함', '학부모 휴대폰', '유입 매체', '상담자', '상담 내용', '담당', '등록일', '진행 상태', '후속 상담', '특이사항'];
+    const d1 = ['1', '가나다', '문과', '여', '졸업', '09.01.01', '010-0000-1111', '가부모', '010-0000-2222', '블로그', '상담가', '개강 문의', '상담나', '12/05', '등록', '12/5 상담가) 등록 완료', ''];
+    const t = await parseInput({ text: ['2026 상담일지', hdr.join('\t'), d1.join('\t'), hdr.join('\t'), d1.join('\t').replace('1111', '3333')].join('\n') });
+    expect(t.header).toEqual(hdr);
+    expect(t.rows).toHaveLength(2);
+    const m = autoMap(t.rows, t.header).mapping;
+    expect(m).toEqual(['ignore', 'student_name', 'track', 'gender', 'school_type', 'birth', 'student_phone', 'parent_name', 'parent_phone', 'channel', 'first_counselor', 'inquiry_summary', 'assignee', 'status_date', 'status', 'history', 'latest_note']);
+  });
+});

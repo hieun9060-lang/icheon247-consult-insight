@@ -54,17 +54,54 @@ const HEADER_ALIASES: Record<string, FieldKey> = {
 };
 for (const f of FIELDS) HEADER_ALIASES[f.label.replace(/\s/g, '')] = f.key;
 
+// 정확히 일치하지 않아도 제목에 들어 있는 낱말로 추정(순서 중요: 더 구체적인 것 먼저)
+const HEADER_KEYWORDS: [RegExp, FieldKey][] = [
+  [/(학부모|보호자|부모|어머|아버).*(연락|전화|휴대|번호|핸드폰)/, 'parent_phone'],
+  [/(학생|본인).*(연락|전화|휴대|번호|핸드폰)/, 'student_phone'],
+  [/(연락처|전화번호|휴대폰|핸드폰|^전화$|^번호$)/, 'student_phone'],
+  [/(학부모|보호자|부모)(명|이름|성함)?$/, 'parent_name'],
+  [/(학생|원생)?(이름|성명|성함)$|^학생$/, 'student_name'],
+  [/(생년|생일|출생)/, 'birth'],
+  [/(학교|출신교)/, 'school'],
+  [/(고객|회원|원생)\s*(번호|ID|코드)/i, 'customer_id'],
+  [/(계열|문이과|문\/이과)/, 'track'],
+  [/(성별)/, 'gender'],
+  [/(학력|재학|졸업|구분|신분|N수|응시)/, 'school_type'],
+  [/(경로|매체|유입|채널|접수방법|인지)/, 'channel'],
+  [/(최초|첫).*(문의|상담|접수).*(일|날짜)|(문의|접수)(일|일자|날짜)$/, 'first_inquiry_date'],
+  [/(상태|결과|진행|단계|등록여부)(일|일자|날짜)/, 'status_date'],
+  [/(등록일|등록일자|처리일)/, 'status_date'],
+  [/(상태|결과|진행|단계|등록여부)/, 'status'],
+  [/(후속|이력|히스토리|재상담|추가상담|팔로우|f\/?u)/i, 'history'],
+  [/(최근|최종).*(메모|상담|내용)|(비고|특이|메모)/, 'latest_note'],
+  [/(질문|궁금)/, 'consumer_question'],
+  [/(안내|답변)/, 'counselor_guidance'],
+  [/(상담|문의).*(내용|요약)|^내용$/, 'inquiry_summary'],
+  [/(담당)/, 'assignee'],
+  [/(상담자|상담원|상담사|접수자|응대자|최초상담)/, 'first_counselor'],
+];
+
 export function headerKey(cell: string): FieldKey | null {
-  return HEADER_ALIASES[cell.replace(/[\s()]/g, '')] ?? null;
+  const c = cell.replace(/[\s()]/g, '');
+  if (!c || c.length > 20) return null;
+  if (HEADER_ALIASES[c]) return HEADER_ALIASES[c];
+  for (const [re, k] of HEADER_KEYWORDS) if (re.test(c)) return k;
+  return null;
 }
 
-export function detectHeader(rows: string[][]): boolean {
-  if (!rows.length) return false;
-  const first = rows[0].filter(Boolean);
-  if (!first.length) return false;
-  const hits = first.filter(c => headerKey(c)).length;
-  return hits >= Math.max(2, Math.ceil(first.length * 0.3));
+/** 첫 5행 중 제목 행으로 보이는 행의 위치(없으면 -1) */
+export function findHeaderRow(rows: string[][]): number {
+  let best = -1, bestHits = 1;
+  rows.slice(0, 5).forEach((r, i) => {
+    const cells = r.filter(Boolean);
+    if (!cells.length) return;
+    const hits = cells.filter(c => headerKey(c)).length;
+    const dataLike = cells.filter(c => /\d{3,}|\n/.test(c)).length; // 연락처·여러 줄은 데이터
+    if (hits >= 2 && hits > bestHits && hits >= cells.length * 0.25 && dataLike <= 1) { best = i; bestHits = hits; }
+  });
+  return best;
 }
+export function detectHeader(rows: string[][]): boolean { return findHeaderRow(rows) >= 0; }
 
 export async function parseInput(opts: { filename?: string; data?: ArrayBuffer; text?: string }): Promise<ParsedTable> {
   let rows: string[][];
@@ -80,8 +117,13 @@ export async function parseInput(opts: { filename?: string; data?: ArrayBuffer; 
   rows = rows.filter(r => r.some(c => c && c !== '·'));
   const width = Math.max(0, ...rows.map(r => r.length));
   rows = rows.map(r => [...r, ...Array(width - r.length).fill('')]);
-  const hasHeader = detectHeader(rows);
-  return { rows: hasHeader ? rows.slice(1) : rows, header: hasHeader ? rows[0] : null, source };
+  const h = findHeaderRow(rows);
+  if (h < 0) return { rows, header: null, source };
+  const header = rows[h];
+  const sig = header.join('\u0001');
+  // 제목 행 위의 안내 문구 행과, 중간에 반복되는 제목 행(월별 구간 등)은 데이터에서 뺀다
+  const data = rows.slice(h + 1).filter(r => r.join('\u0001') !== sig);
+  return { rows: data, header, source };
 }
 
 // 엑셀에서 저장한 CSV는 CP949(EUC-KR)인 경우가 많다.

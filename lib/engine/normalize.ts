@@ -1,7 +1,7 @@
 import { FieldKey } from './fields';
 import { maskText, normPhone, hmac } from './pii';
 import { parseDate, inferYear, dayDiff } from './dates';
-import { segment, Segment } from './text';
+import { segment, Segment, conceptsIn } from './text';
 
 export type ActType = 'inquiry' | 'note' | 'no_answer' | 'visit_booked' | 'visited' | 'applied' | 'registered' | 'refunded' | 'hold' | 'dnc' | 'other';
 
@@ -52,7 +52,8 @@ export interface NormRecord {
   masked: number; warnings: string[];
 }
 
-const ENTRY_RE = /(?:^|\n)\s*(\d{1,2})\s*\/\s*(\d{1,2})\s*([가-힣]{2,4})?\s*\)\s*/g;
+// 줄 처음이 아니어도(예: "… / 12/1 상담원) …") 날짜+상담원+닫는 괄호 형태면 이력 항목으로 본다
+const ENTRY_RE = /(?<![\d/.])(\d{1,2})\s*\/\s*(\d{1,2})\s*([가-힣]{2,4})?\s*\)\s*/g;
 
 /** "11/29 안소나) 부재\n12/5 강희은)…" → 항목 배열. 항목 순서가 연말→연초로 넘어가면 연도 증가 */
 export function splitEntries(cell: string, ref: string): { date: string | null; inferred: boolean; future: boolean; staff: string; text: string }[] {
@@ -62,7 +63,9 @@ export function splitEntries(cell: string, ref: string): { date: string | null; 
   ENTRY_RE.lastIndex = 0;
   while ((mm = ENTRY_RE.exec(cell))) marks.push({ idx: mm.index, end: ENTRY_RE.lastIndex, m: +mm[1], d: +mm[2], staff: mm[3] ?? '' });
   if (!marks.length) return [{ date: null, inferred: false, future: false, staff: '', text: cell.trim() }];
-  const out = [];
+  const out: { date: string | null; inferred: boolean; future: boolean; staff: string; text: string }[] = [];
+  const lead = cell.slice(0, marks[0].idx).replace(/[\s/·,]+$/, '').trim();
+  if (lead) out.push({ date: null, inferred: false, future: false, staff: '', text: lead }); // 첫 날짜 앞 내용도 버리지 않음
   let prev = null as string | null;
   for (let i = 0; i < marks.length; i++) {
     const k = marks[i];
@@ -125,12 +128,25 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   if (!firstInquiryDate) warnings.push('최초 문의일을 알 수 없음(불명)');
 
   // 최초 상담 내용 = 최초 문의 활동
+  // 상담 내용 칸에도 "12/1 상담원) …" 이력이 섞여 있으면 그 부분은 이력으로 옮기고, 나머지만 최초 문의로 본다
+  if (summary[0] && /(?<![\d/.])\d{1,2}\s*\/\s*\d{1,2}\s*[가-힣]{0,4}\s*\)/.test(summary[0])) {
+    const parts = splitEntries(summary[0], opts.ref);
+    const lead = parts[0] && parts[0].date === null ? parts.shift()!.text : '';
+    // 위에서 lead 를 최초 문의 내용으로 쓰므로 이력에는 넣지 않는다
+    for (const e of parts) {
+      const text = mask(e.text);
+      const types = eventTypesIn(text);
+      addAct({ date: e.date, dateInferred: e.inferred, future: e.future, staff: e.staff, type: types[0] ?? 'note', source: 'history', text });
+    }
+    summary[0] = lead;
+  }
   const qText = summary[1] ? mask(summary[1]) : '';
   const gText = summary[2] ? mask(summary[2]) : '';
   const sText = summary[0] ? mask(summary[0]) : '';
   if (sText || qText || gText) {
     const segs: Segment[] = [
-      ...segment(sText).map(s => (s.role === 'note' ? { ...s, role: 'question' as const } : s)), // 접수 메모의 명사형 항목은 고객 관심 주제로 간주
+      // 접수 메모의 명사형 항목은 상담 주제어(비용·일정 등)가 있을 때만 고객 관심 주제로 간주
+      ...segment(sText).map(s => (s.role === 'note' && conceptsIn(s.text).length ? { ...s, role: 'question' as const } : s)),
       ...segment(qText).map(s => ({ ...s, role: 'question' as const })),
       ...segment(gText).map(s => ({ ...s, role: 'guidance' as const })),
     ];
