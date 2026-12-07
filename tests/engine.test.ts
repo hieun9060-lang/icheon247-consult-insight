@@ -220,3 +220,20 @@ describe('고객 질문·고민 유형(권장 응대 가이드)', () => {
     expect(r.find(x => x.id === 'self_study')!.checks).toBe('기존 독학 경험, 인강 활용 여부, 취약 과목, 희망 자습시간');
   });
 });
+
+describe('응대 문구 기본값(공개 저장소용)', () => {
+  it('학원 내부 정보는 기본값에 넣지 않고 [확인]으로 비워 둔다', async () => {
+    const { INTENTS } = await import('../lib/engine/intents');
+    const all = INTENTS.map(i => i.answer).join(' ');
+    expect(all).not.toMatch(/\d+만원|\d+,\d{3},\d{3}|\d{1,2}월\s?\d{1,2}일/);
+    for (const id of ['cost', 'scholarship', 'schedule', 'dorm_life', 'phone_rules']) expect(INTENTS.find(i => i.id === id)!.answer).toContain('[확인');
+  });
+  it('새 유형(통합수능 불안·장학) 인식, 콘텐츠로서의 학원 이름은 경쟁 언급으로 세지 않음', async () => {
+    const { INTENTS } = await import('../lib/engine/intents');
+    expect(INTENTS.find(i => i.id === 'new_exam')!.triggers.test('새 수능이라 재수하면 불리한지 문의')).toBe(true);
+    expect(INTENTS.find(i => i.id === 'scholarship')!.triggers.test('장학금 기준 문의')).toBe(true);
+    const { competitorsIn } = await import('../lib/engine/text');
+    expect(competitorsIn('시대인재 콘텐츠 추천 안내')).toEqual([]);
+    expect(competitorsIn('시대인재 기숙이랑 비교 중')).toEqual(['시대인재']);
+  });
+});

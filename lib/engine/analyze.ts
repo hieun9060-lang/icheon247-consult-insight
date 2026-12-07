@@ -145,7 +145,7 @@ export function insights(ctx: Ctx) {
           e.customers.add(c.id); e.segs++; if (e.ev.length < 3) e.ev.push(ev(s.text)); g.set(k, e);
         }
       }
-      for (const comp of competitorsIn(s.text, comps)) {
+      if (s.role !== 'guidance') for (const comp of competitorsIn(s.text, comps)) {
         const e = compM.get(comp) ?? { customers: new Set(), ev: [] }; e.customers.add(c.id); if (e.ev.length < 3) e.ev.push(ev(s.text)); compM.set(comp, e);
       }
       for (const p of promoMentions(s.text)) {

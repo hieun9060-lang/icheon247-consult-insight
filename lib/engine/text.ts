@@ -31,7 +31,7 @@ export function conceptsIn(text: string, concepts: Concept[] = DEFAULT_CONCEPTS)
 
 export function competitorsIn(text: string, list = DEFAULT_COMPETITORS): string[] {
   const found = new Set<string>();
-  for (const c of list) if (text.includes(c)) found.add(c.replace(/\s/g, ''));
+  for (const c of list) if (text.includes(c) && !new RegExp(c.replace(/\s/g, '\\s?') + '\\s?(콘텐츠|컨텐츠|교재|모의고사|자료|강의)').test(text)) found.add(c.replace(/\s/g, ''));
   if (found.has('이투스기숙')) found.delete('메가');
   return [...found];
 }

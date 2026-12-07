@@ -3,7 +3,7 @@ import { requireUser, can } from '../../../lib/server/auth';
 import { db, audit, now } from '../../../lib/server/db';
 import { loadCtx } from '../../../lib/server/store';
 import { weekly, followUps } from '../../../lib/engine/analyze';
-import { intentsInRange } from '../../../lib/engine/intents';
+import { intentsInRange, INTENTS } from '../../../lib/engine/intents';
 import { listGuides, listActions, listMeetings } from '../../../lib/server/guides';
 import { todayKST } from '../../../lib/engine/dates';
 import { ACT_LABEL } from '../../../lib/engine/normalize';
@@ -14,7 +14,7 @@ const s = (fd: FormData, k: string, max = 4000) => String(fd.get(k) ?? '').trim(
 async function addMeeting(fd: FormData) {
   'use server'; const u = await requireUser('meeting');
   await (await db()).run('INSERT INTO meetings (team_id, date, title, attendees, notes, week_start, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)', u.teamId, s(fd, 'date', 10) || todayKST(), s(fd, 'title', 200) || '상담팀 주간 회의', s(fd, 'attendees', 300), s(fd, 'notes', 8000), s(fd, 'week', 10), u.id, now());
-  audit(u.teamId, u.id, 'meeting_add'); revalidatePath('/meeting');
+  audit(u.teamId, u.id, 'meeting_add'); revalidatePath('/meeting'); revalidatePath('/report');
 }
 async function saveGuide(fd: FormData) {
   'use server'; const u = await requireUser('meeting');
@@ -91,6 +91,20 @@ export default async function Meeting({ searchParams }: { searchParams: Promise<
           </form>))}
         </div>
       </div>
+      <details className="card section" id="all-guides">
+        <summary style={{ fontSize: 14, color: 'var(--text-primary)', fontWeight: 600 }}>응대 문구 관리 — 모든 유형 {INTENTS.length}개 (이번 주에 안 나온 유형도 미리 확정)</summary>
+        <p className="note">여기서 확정한 문구는 이 앱의 비공개 데이터베이스에만 저장되고, 유형이 나온 주의 보고서와 가이드에 실립니다. 수강료·장학·일정처럼 바뀌는 정보는 바뀔 때마다 고쳐 주세요.</p>
+        <div className="grid g2">{INTENTS.map(it => { const g = guides.find(x => x.concept === `intent:${it.id}`); return (
+          <form key={it.id} action={saveGuide} className="card grid" style={{ padding: 12 }} data-intent={it.id}>
+            <div className="row"><b>{it.label}</b>{g ? <span className="tag good">팀 확정 · {g.updated_at}</span> : <span className="tag warn">기본 문구</span>}</div>
+            <input type="hidden" name="concept" value={`intent:${it.id}`} />
+            <label className="f">고객 질문<input name="question" defaultValue={g?.question ?? it.question} /></label>
+            <label className="f">권장 응대<textarea name="answer" rows={5} defaultValue={g?.answer ?? it.answer} /></label>
+            <label className="f">추가 확인<input name="checks" defaultValue={g?.checks ?? it.checks} /></label>
+            <div><button className="btn">{g ? '수정 저장' : '팀 문구로 확정'}</button></div>
+          </form>); })}</div>
+      </details>
+
       {can(u.role, 'view_customers') && <div className="card section"><div className="row"><h2 style={{ margin: 0 }}>다음 상담 대상</h2><div className="spacer" /><a className="btn" href="/api/export?kind=followups-csv">CSV</a></div>
         <p className="note">재컨택 금지 제외 · 재컨택 예정일이 지났거나 3일 안인 고객이 먼저, 그다음 미등록 중 7일 이상 연락 없음·보류·방문예약. 가명 ID와 ‘업로드#/데이터 행’으로 원본 상담일지에서 찾으세요.</p>
         <table className="t"><thead><tr><th>가명 ID</th><th>현재 상태</th><th>재컨택</th><th>재컨택 예정일</th><th>최근 활동</th><th className="n">경과일</th><th>경로</th></tr></thead>
