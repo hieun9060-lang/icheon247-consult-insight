@@ -200,7 +200,7 @@ describe('원장 보고서', () => {
     const ctx = await loadCtx(T);
     const r = directorReport(ctx, '2026-12-03', [], true, { highlights: '설명회 효과 확인', plans: '성적 발표 직후 재컨택 집중' }, [{ title: '응대 가이드 정비', owner: '상담일', due: '2026-12-10', status: 'todo' }], '2026-12-07');
     const md = r.markdown;
-    for (const h of ['## 1. 주요 실적', '## 2. 주요 소비자 변화', '## 3. 이번 주 소비자가 한 질문', '## 4. 재컨택 결과', '## 5. 개선 필요사항', '## 6. 향후 대응방향', '직전 4주 평균', '방문 전환', '설명회 효과 확인', '성적 발표 직후 재컨택 집중', '응대 가이드 정비'])
+    for (const h of ['## 7. 다음 주 상담팀 권장 응대 가이드', '**권장 응대**', '**추가 확인:**', '## 1. 주요 실적', '## 2. 주요 소비자 변화', '## 3. 이번 주 소비자가 한 질문', '## 4. 재컨택 결과', '## 5. 개선 필요사항', '## 6. 향후 대응방향', '직전 4주 평균', '방문 전환', '설명회 효과 확인', '성적 발표 직후 재컨택 집중', '응대 가이드 정비'])
       expect(md).toContain(h);
     expect(r.questions.topics.length).toBeGreaterThan(2);
     expect(r.questions.topics[0].samples.length).toBeGreaterThan(0);

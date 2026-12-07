@@ -195,3 +195,28 @@ describe('재컨택 결과 분류', () => {
     expect(outcomeOf('방문 예약')).toBe('방문·방문예약');
   });
 });
+
+describe('고객 질문·고민 유형(권장 응대 가이드)', () => {
+  it('상담 문장에서 유형을 찾고, 팀 확정 문구가 기본 문구보다 우선', async () => {
+    const { intentsInRange, INTENTS } = await import('../lib/engine/intents');
+    const seg = (text: string, role: 'question' | 'note' | 'guidance' = 'question') => ({ text, role });
+    const act = (cid: number, date: string, segs: { text: string; role: 'question' | 'note' | 'guidance' }[]) => ({ customerId: cid, date, type: 'note' as const, staff: '', source: 'history', text: segs.map(s => s.text).join(' / '), segments: segs });
+    const ctx = { customers: [], activities: [
+      act(1, '2026-12-01', [seg('수업 꼭 들어야 하는지, 독학 위주로 하고 싶음')]),
+      act(2, '2026-12-02', [seg('판서식 강의보다 과외처럼 1:1로 봐주는 수업 원함')]),
+      act(3, '2026-12-02', [seg('다니던 기숙학원이 관리가 안 돼서 옮기고 싶어함', 'note')]),
+      act(4, '2026-12-03', [seg('다른 학원도 상담받고 결정하겠다고 함', 'note')]),
+      act(5, '2026-12-04', [seg('기숙학원이 처음이라 잘 모르신다고 함', 'note')]),
+      act(6, '2026-12-04', [seg('코스픽 비용 차이 안내', 'guidance')]),   // 상담원 안내는 제외
+      act(7, '2026-11-25', [seg('다른 기숙도 알아보는 중')]),             // 지난주
+    ] } as never;
+    const r = intentsInRange(ctx, '2026-11-30', '2026-12-06', [{ concept: 'intent:comparing', question: '다른 데도 보고 정하려고요.', answer: '팀 문구', checks: '비교학원' }]);
+    const ids = r.map(x => x.id);
+    for (const id of ['self_study', 'tutoring_style', 'prev_mgmt', 'comparing', 'info_gap']) expect(ids).toContain(id);
+    expect(ids).not.toContain('cost');
+    const cmp = r.find(x => x.id === 'comparing')!;
+    expect(cmp).toMatchObject({ answer: '팀 문구', teamEdited: true, customers: 1, prevCustomers: 1 });
+    expect(r.find(x => x.id === 'self_study')!.answer).toBe(INTENTS[0].answer);
+    expect(r.find(x => x.id === 'self_study')!.checks).toBe('기존 독학 경험, 인강 활용 여부, 취약 과목, 희망 자습시간');
+  });
+});

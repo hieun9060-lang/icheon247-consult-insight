@@ -5,6 +5,8 @@ import { addDays } from '../../../lib/engine/dates';
 import { BarList, Trend } from '../../../components/Charts';
 import { Kpi, Evidence, WeekPicker } from '../../../components/Ui';
 import { RecontactPanel } from '../../../components/Recontact';
+import { intentsInRange } from '../../../lib/engine/intents';
+import { listGuides } from '../../../lib/server/guides';
 import Link from 'next/link';
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -14,6 +16,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const ctx = await loadCtx(u.teamId);
   if (!ctx.customers.length) return <><h1>주차별 대시보드</h1><p className="sub">아직 업로드된 상담 자료가 없습니다. <Link href="/upload">상담 자료 업로드</Link>에서 시작하세요.</p></>;
   const w = weekly(ctx, date);
+  const intents = intentsInRange(ctx, w.weekStart, w.weekEnd, await listGuides(u.teamId));
   const series = weeklySeries(ctx, w.weekStart, 8);
   const c = w.current, d = w.delta;
   return (
@@ -62,6 +65,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <div className="card"><h2>타 기숙·브랜드 비교 언급</h2><BarList items={w.insights.competitors.map(h => ({ label: h.key, value: h.customers }))} empty="이번 주 없음" />
           <Evidence u={u} items={w.insights.competitors.flatMap(h => h.evidence)} /></div>
       </div>
+      <div className="card section"><div className="row"><h2 style={{ margin: 0 }}>이번 주 고객 질문·고민 유형</h2><div className="spacer" /><a className="btn noprint" href={`/meeting?week=${w.weekStart}`}>권장 응대 가이드 보기</a></div>
+        <BarList items={intents.map(it => ({ label: it.label, value: it.customers, note: it.teamEdited ? undefined : '응대 문구 미확정' }))} empty="이번 주 찾은 유형 없음" />
+        <p className="note">독학·과외형 선호·이전 학원 불만·비교 중·정보 부족 등 고객 의도를 상담 기록 문장에서 찾아 셉니다(고객 수). 지난주: {intents.map(it => `${it.label} ${it.prevCustomers}`).join(', ') || '없음'}</p></div>
       <RecontactPanel r={w.recontact} u={u} scope="week" />
     </>
   );

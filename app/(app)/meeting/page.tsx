@@ -3,12 +3,12 @@ import { requireUser, can } from '../../../lib/server/auth';
 import { db, audit, now } from '../../../lib/server/db';
 import { loadCtx } from '../../../lib/server/store';
 import { weekly, followUps } from '../../../lib/engine/analyze';
-import { DEFAULT_CONCEPTS } from '../../../lib/engine/lexicon';
+import { intentsInRange } from '../../../lib/engine/intents';
 import { listGuides, listActions, listMeetings } from '../../../lib/server/guides';
 import { todayKST } from '../../../lib/engine/dates';
 import { ACT_LABEL } from '../../../lib/engine/normalize';
 import { revalidatePath } from 'next/cache';
-import { Evidence, WeekPicker } from '../../../components/Ui';
+import { WeekPicker } from '../../../components/Ui';
 
 const s = (fd: FormData, k: string, max = 4000) => String(fd.get(k) ?? '').trim().slice(0, max);
 async function addMeeting(fd: FormData) {
@@ -18,11 +18,12 @@ async function addMeeting(fd: FormData) {
 }
 async function saveGuide(fd: FormData) {
   'use server'; const u = await requireUser('meeting');
-  const id = Number(fd.get('id') || 0); const q = s(fd, 'question', 300), a = s(fd, 'answer');
-  if (!q || !a) return;
-  if (id) await (await db()).run("UPDATE guides SET question = ?, answer = ?, updated_by = ?, updated_at = ? WHERE id = ? AND team_id = ?", q, a, u.id, now(), id, u.teamId);
-  else await (await db()).run('INSERT INTO guides (team_id, concept, question, answer, updated_by, updated_at) VALUES (?,?,?,?,?,?)', u.teamId, s(fd, 'concept', 40), q, a, u.id, now());
-  audit(u.teamId, u.id, 'guide_save', { id }); revalidatePath('/meeting');
+  const concept = s(fd, 'concept', 60), q = s(fd, 'question', 300), a = s(fd, 'answer'), checks = s(fd, 'checks', 500);
+  if (!concept || !q || !a) return;
+  const d = await db();
+  await d.run('DELETE FROM guides WHERE team_id = ? AND concept = ?', u.teamId, concept);
+  await d.run('INSERT INTO guides (team_id, concept, question, answer, checks, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)', u.teamId, concept, q, a, checks, u.id, now());
+  await audit(u.teamId, u.id, 'guide_save', { concept }); revalidatePath('/meeting');
 }
 async function addAction(fd: FormData) {
   'use server'; const u = await requireUser('meeting');
@@ -44,7 +45,7 @@ export default async function Meeting({ searchParams }: { searchParams: Promise<
   const w = weekly(ctx, date);
   const guides = await listGuides(u.teamId), actions = await listActions(u.teamId), meetings = await listMeetings(u.teamId);
   const fu = can(u.role, 'view_customers') ? followUps(ctx, todayKST()).slice(0, 25) : [];
-  const label = (id: string) => DEFAULT_CONCEPTS.find(c => c.id === id)?.label ?? id;
+  const intents = intentsInRange(ctx, w.weekStart, w.weekEnd, guides);
   const agenda = [
     `[${w.label}] 신규 문의 ${w.current.newInquiries}명(지난주 ${w.previous.newInquiries}) · 방문 ${w.current.visited} · 등록 ${w.current.registered} · 환불 ${w.current.refunded}`,
     `많이 물은 주제: ${w.insights.questionConcepts.slice(0, 4).map(q => `${q.label} ${q.customers}명${q.gap ? '(안내 부족)' : ''}`).join(', ') || '없음'}`,
@@ -75,25 +76,21 @@ export default async function Meeting({ searchParams }: { searchParams: Promise<
           <p><a className="btn" href="/api/export?kind=actions-csv">실행과제 CSV</a></p></div>
       </div>
 
-      <div className="card section"><div className="row"><h2 style={{ margin: 0 }}>다음 상담 응대 가이드</h2><div className="spacer" /><a className="btn" href="/api/export?kind=guides-md">가이드 내려받기</a></div>
-        <p className="note">이번 주 고객이 많이 물은 주제 순서입니다. 팀이 합의한 답변을 적어 두면 다음 상담·원장 보고서·AI 검색 FAQ에 같이 쓰입니다.</p>
-        <div className="grid g2">{w.insights.questionConcepts.slice(0, 8).map(q => {
-          const g = guides.find(x => x.concept === q.id);
-          const faq = w.insights.aeo.find(a => a.concept === q.id)?.faq ?? q.label;
-          return (
-            <form key={q.id} action={saveGuide} className="card grid" style={{ padding: 12 }}>
-              <div className="row"><b>{q.label}</b><span className="tag">{q.customers}명</span>{q.gap && <span className="tag warn">안내 기록 부족</span>}</div>
-              <input type="hidden" name="id" value={g?.id ?? ''} /><input type="hidden" name="concept" value={q.id} />
-              <input name="question" defaultValue={g?.question ?? faq} />
-              <textarea name="answer" rows={3} defaultValue={g?.answer ?? ''} placeholder="팀 합의 답변 (수치·조건은 최신 모집요강과 대조)" />
-              <Evidence u={u} items={q.evidence} />
-              <div><button className="btn">{g ? '수정 저장' : '답변 저장'}</button>{g && <span className="note"> 마지막 수정 {g.updated_at}</span>}</div>
-            </form>);
-        })}</div>
-        {guides.filter(g => !w.insights.questionConcepts.slice(0, 8).some(q => q.id === g.concept)).length > 0 && <details className="section"><summary>이번 주 상위 주제 외 저장된 가이드</summary>
-          {guides.filter(g => !w.insights.questionConcepts.slice(0, 8).some(q => q.id === g.concept)).map(g => <p key={g.id} className="ev"><b>[{label(g.concept)}] {g.question}</b><br />{g.answer}</p>)}</details>}
+      <div className="card section"><div className="row"><h2 style={{ margin: 0 }}>다음 주 상담팀 권장 응대 가이드</h2><div className="spacer" /><a className="btn" href={`/api/export?kind=guides-md&week=${w.weekStart}`}>가이드 내려받기</a></div>
+        <p className="note">{w.label} 상담 기록에서 많이 나온 고객 질문·고민 유형 순서입니다. 문구를 고쳐 저장하면 팀 확정 문구로 바뀌어 원장 보고서 7번과 다음 주 가이드에 그대로 실립니다. [확인: …] 부분은 학원 운영 정보로 채워 주세요.</p>
+        {!intents.length && <p className="note">이번 주 상담 기록에서 찾은 유형이 없습니다.</p>}
+        <div className="grid g2">{intents.map((it, i) => (
+          <form key={it.id} action={saveGuide} className="card grid" style={{ padding: 12 }}>
+            <div className="row"><b>Q{i + 1}. {it.label}</b><span className="tag">이번 주 {it.customers}명</span><span className="tag">지난주 {it.prevCustomers}명</span>{it.teamEdited ? <span className="tag good">팀 확정</span> : <span className="tag warn">기본 문구</span>}</div>
+            {it.phrasings.length > 0 && <p className="ev">실제 표현: {it.phrasings.map(p => `“${p}”`).join(' · ')}</p>}
+            <input type="hidden" name="concept" value={`intent:${it.id}`} />
+            <label className="f">고객 질문<input name="question" defaultValue={it.question} /></label>
+            <label className="f">권장 응대<textarea name="answer" rows={5} defaultValue={it.answer} /></label>
+            <label className="f">추가 확인<input name="checks" defaultValue={it.checks} /></label>
+            <div><button className="btn">{it.teamEdited ? '수정 저장' : '팀 문구로 확정'}</button></div>
+          </form>))}
+        </div>
       </div>
-
       {can(u.role, 'view_customers') && <div className="card section"><div className="row"><h2 style={{ margin: 0 }}>다음 상담 대상</h2><div className="spacer" /><a className="btn" href="/api/export?kind=followups-csv">CSV</a></div>
         <p className="note">재컨택 금지 제외 · 재컨택 예정일이 지났거나 3일 안인 고객이 먼저, 그다음 미등록 중 7일 이상 연락 없음·보류·방문예약. 가명 ID와 ‘업로드#/데이터 행’으로 원본 상담일지에서 찾으세요.</p>
         <table className="t"><thead><tr><th>가명 ID</th><th>현재 상태</th><th>재컨택</th><th>재컨택 예정일</th><th>최근 활동</th><th className="n">경과일</th><th>경로</th></tr></thead>

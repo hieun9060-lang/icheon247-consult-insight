@@ -3,8 +3,9 @@ import { loadCtx } from '../../../lib/server/store';
 import { directorReport, toCsv, mdToHtml, fmtRate } from '../../../lib/engine/report';
 import { weeklySeries, cumulative, followUps } from '../../../lib/engine/analyze';
 import { listGuides, listActions, getReportNotes } from '../../../lib/server/guides';
-import { todayKST, weekStart } from '../../../lib/engine/dates';
+import { todayKST, weekStart, addDays } from '../../../lib/engine/dates';
 import { audit, db } from '../../../lib/server/db';
+import { intentsInRange } from '../../../lib/engine/intents';
 import { ACT_LABEL } from '../../../lib/engine/normalize';
 
 export const runtime = 'nodejs';
@@ -40,7 +41,11 @@ export async function GET(req: Request) {
       }
       case 'guides-md': {
         const g = await listGuides(u.teamId);
-        return file(['# 다음 상담 응대 가이드', '', ...g.flatMap(x => [`## ${x.question}`, '', x.answer, ''])].join('\n'), `응대가이드_${todayKST()}.md`, 'text/markdown');
+        const its = intentsInRange(ctx, weekStart(date), addDays(weekStart(date), 6), g);
+        const rest = g.filter(x => !its.some(i => `intent:${i.id}` === x.concept));
+        const md = ['# 다음 주 상담팀 권장 응대 가이드', '', ...its.flatMap((x, i) => [`## Q${i + 1}. ${x.question}`, '', `(이번 주 ${x.customers}명 · ${x.teamEdited ? '팀 확정' : '기본 문구'})`, '', '**권장 응대**', '', x.answer, '', `**추가 확인:** ${x.checks}`, '']),
+          ...(rest.length ? ['# 그 밖의 팀 확정 문구', '', ...rest.flatMap(x => [`## ${x.question}`, '', x.answer, '', x.checks ? `**추가 확인:** ${x.checks}` : '', ''])] : [])];
+        return file(md.join('\n'), `응대가이드_${date}.md`, 'text/markdown');
       }
       case 'actions-csv': {
         const a = await listActions(u.teamId);

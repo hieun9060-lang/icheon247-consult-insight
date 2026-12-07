@@ -3,12 +3,13 @@ import { recontactAnalysis, OUTCOMES } from './recontact';
 import { conceptsIn } from './text';
 import { DEFAULT_CONCEPTS } from './lexicon';
 import { addDays } from './dates';
+import { intentsInRange } from './intents';
 
 type Rate = { num: number; den: number; pct: number | null; small: boolean };
 export const fmtRate = (r: Rate) => (r.den === 0 ? '불명(n=0)' : `${r.pct}% (${r.num}/${r.den})${r.small ? ' ⚠표본 부족' : ''}`);
 const sign = (n: number) => (n > 0 ? `+${n}` : `${n}`);
 
-export interface GuideRow { concept: string; question: string; answer: string }
+export interface GuideRow { concept: string; question: string; answer: string; checks?: string | null }
 export interface ReportNotes { highlights?: string; improvements?: string; plans?: string; updatedBy?: string; updatedAt?: string }
 export interface ActionRow { title: string; owner?: string | null; due?: string | null; status: string }
 
@@ -59,8 +60,8 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   const gapTopics = ins.questionConcepts.filter(q => q.gap && q.customers >= 2);
   if (gapTopics.length) issues.push({ title: '질문은 많은데 안내 기록이 부족한 주제', detail: gapTopics.map(q => `${q.label}(${q.customers}명 질문, 안내 ${q.guidanceMentions}회)`).join(', '),
     action: `상담팀 회의에서 ${gapTopics.map(q => q.label).join('·')} 표준 답변을 정해 응대 가이드에 등록하고, 홈페이지 FAQ·블로그 콘텐츠로 선제 안내` });
-  const noGuide = ins.questionConcepts.slice(0, 5).filter(q => !guides.some(g => g.concept === q.id));
-  if (noGuide.length) issues.push({ title: '많이 묻는 주제 중 팀 합의 답변이 없는 것', detail: noGuide.map(q => q.label).join(', '), action: '응대 가이드에 답변을 작성해 상담원 간 안내 내용을 통일' });
+  const noGuide = intentsInRange(ctx, w.weekStart, w.weekEnd, guides).slice(0, 5).filter(it => !it.teamEdited);
+  if (noGuide.length) issues.push({ title: '자주 나온 질문·고민 중 팀 확정 응대 문구가 없는 것', detail: noGuide.map(it => `${it.label}(${it.customers}명)`).join(', '), action: '상담팀 회의에서 7번 권장 응대 문구를 검토·확정해 상담원 간 안내 내용을 통일' });
   if (cur.activeCustomers >= 5 && cur.no_answer / cur.activeCustomers >= 0.3) issues.push({ title: '부재 비율이 높음', detail: `이번 주 상담 고객 ${cur.activeCustomers}명 중 부재 ${cur.no_answer}명(${pct(cur.no_answer, cur.activeCustomers)}%)`,
     action: '통화 시간대를 오후·저녁으로 분산하고, 부재 시 문자(방문 예약 링크) 후속 안내' });
   const coh = (() => { const ids = new Set(ctx.customers.filter(x => x.firstInquiryDate && x.firstInquiryDate >= addDays(w.weekStart, -21) && x.firstInquiryDate <= w.weekEnd).map(x => x.id)); const v = new Set(ctx.activities.filter(a => ids.has(a.customerId) && (a.type === 'visit_booked' || a.type === 'visited')).map(a => a.customerId)); return { n: ids.size, v: v.size }; })();
@@ -129,8 +130,7 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   L.push('## 3. 이번 주 소비자가 한 질문 (주제별 대표 질문)', '');
   if (!wq.topics.length && !wq.unclassified.length) L.push('- 이번 주 기록된 고객 질문 없음');
   for (const t of wq.topics.slice(0, 6)) {
-    const g = guides.find(x => x.concept === t.id);
-    L.push(`- **${t.label}** (${t.customers}명)${g ? '' : ' · 팀 답변 미등록'}`);
+    L.push(`- **${t.label}** (${t.customers}명)`);
     for (const q of t.samples) L.push(`  - "${q.text}"${q.customers > 1 ? ` — ${q.customers}명` : ''}`);
   }
   if (wq.unclassified.length) { L.push(`- **기타 질문**`); for (const q of wq.unclassified) L.push(`  - "${q.text}"`); }
@@ -176,6 +176,18 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   }
   L.push('');
 
+  // 7. 다음 주 상담팀 권장 응대 가이드
+  const intents = intentsInRange(ctx, w.weekStart, w.weekEnd, guides);
+  L.push('## 7. 다음 주 상담팀 권장 응대 가이드', '');
+  if (!intents.length) L.push('- 이번 주 상담 기록에서 찾은 질문·고민 유형 없음', '');
+  intents.slice(0, 7).forEach((it, i) => {
+    L.push(`### Q${i + 1}. ${it.question}`, '');
+    L.push(`- 이번 주 ${it.customers}명 (지난주 ${it.prevCustomers}명 ${arrow(it.customers - it.prevCustomers)}) · 유형: ${it.label}${it.teamEdited ? ' · 팀 확정 문구' : ' · 기본 문구(팀 검토 필요)'}`);
+    if (it.phrasings.length) L.push(`- 실제 표현: ${it.phrasings.map(p => `"${p}"`).join(', ')}`);
+    L.push('', '**권장 응대**', '', it.answer, '', `**추가 확인:** ${it.checks}`, '');
+  });
+  if (intents.some(it => /\[확인:/.test(it.answer))) L.push('> [확인: …] 표시는 학원 운영 정보로 채워야 하는 부분입니다. 상담팀 회의 화면에서 문구를 확정하면 다음 보고서부터 그 문구가 실립니다.', '');
+
   // 부록
   L.push('## 부록 A. 누적 세부', '');
   L.push('### 상담 구분(접수 경로)별', '', '| 경로 | 고객 | 방문 | 등록 | 등록률 |', '|---|---:|---:|---:|---|');
@@ -192,7 +204,7 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   }
   L.push('', '---', `데이터 품질: 최초 상담일 추정 ${c.estimatedFirstInquiry}명 · 상담 구분 미기재 ${c.unknownChannel}명 · 재컨택 금지 ${c.dnc}명. 고객은 가명으로만 다루고 문장은 개인정보를 가렸습니다. 분류·반응·자동 진단은 규칙 기반 추정이므로 원문 근거와 함께 판단하세요.`);
   if (notes.updatedAt) L.push(`팀 코멘트 최종 수정: ${notes.updatedBy ?? ''} ${notes.updatedAt}`);
-  return { markdown: L.join('\n'), weekly: w, cumulative: c, insightsAll: all, issues, questions: wq };
+  return { markdown: L.join('\n'), weekly: w, cumulative: c, insightsAll: all, issues, questions: wq, intents };
 }
 
 export function toCsv(rows: (string | number | null | undefined)[][]): string {
