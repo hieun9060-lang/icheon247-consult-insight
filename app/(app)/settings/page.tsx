@@ -6,16 +6,22 @@ import { externalAiStatus } from '../../../lib/server/ai';
 import { DEFAULT_COMPETITORS } from '../../../lib/engine/lexicon';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
+import { cookies } from 'next/headers';
 import { randomBytes } from 'node:crypto';
 
 const back = (m: string, ok = false) => redirect(`/settings?${ok ? 'ok' : 'e'}=${encodeURIComponent(m)}`);
+// 임시 비밀번호는 주소(URL)에 넣지 않는다(방문 기록·서버 로그에 남음). 1분짜리 httpOnly 쿠키로 이 화면에만 한 번 전달
+async function showSecret(email: string, temp: string): Promise<never> {
+  (await cookies()).set('ci_flash_pw', JSON.stringify({ email, temp }), { httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production' && process.env.INSECURE_COOKIE !== '1', path: '/settings', maxAge: 60 });
+  redirect('/settings?issued=1');
+}
 async function addMember(fd: FormData) {
   'use server'; const u = await requireUser('manage_team');
   const role = String(fd.get('role')) as Role; if (!(role in ROLE_LABEL)) return;
   const temp = randomBytes(6).toString('base64url') + '7a';
   try { createUser(u.teamId, String(fd.get('email')), String(fd.get('name')).slice(0, 40), role, temp, true); } catch (e) { back((e as Error).message); }
   audit(u.teamId, u.id, 'member_add', { email: String(fd.get('email')), role });
-  back(`임시 비밀번호: ${temp} — 본인에게 직접 전달하세요(첫 로그인 시 변경). 이 화면을 벗어나면 다시 볼 수 없습니다.`, true);
+  await showSecret(String(fd.get('email')).toLowerCase().trim(), temp);
 }
 async function updateMember(fd: FormData) {
   'use server'; const u = await requireUser('manage_team');
@@ -23,7 +29,7 @@ async function updateMember(fd: FormData) {
   const op = String(fd.get('op'));
   if (op === 'role') { const r = String(fd.get('role')); if (r in ROLE_LABEL) await (await db()).run('UPDATE users SET role = ? WHERE id = ? AND team_id = ?', r, id, u.teamId); }
   if (op === 'toggle') { await (await db()).run('UPDATE users SET active = 1 - active WHERE id = ? AND team_id = ?', id, u.teamId); await (await db()).run('DELETE FROM sessions WHERE user_id = ?', id); }
-  if (op === 'reset') { const temp = randomBytes(6).toString('base64url') + '7a'; await (await db()).run('UPDATE users SET pw_hash = ?, must_change_pw = 1 WHERE id = ? AND team_id = ?', hashPassword(temp), id, u.teamId); await (await db()).run('DELETE FROM sessions WHERE user_id = ?', id); audit(u.teamId, u.id, 'member_reset', { id }); back(`임시 비밀번호: ${temp}`, true); }
+  if (op === 'reset') { const temp = randomBytes(6).toString('base64url') + '7a'; await (await db()).run('UPDATE users SET pw_hash = ?, must_change_pw = 1 WHERE id = ? AND team_id = ?', hashPassword(temp), id, u.teamId); await (await db()).run('DELETE FROM sessions WHERE user_id = ?', id); audit(u.teamId, u.id, 'member_reset', { id }); await showSecret(String((await (await db()).get<{ email: string }>('SELECT email FROM users WHERE id = ?', id))?.email ?? ''), temp); }
   audit(u.teamId, u.id, 'member_update', { id, op }); revalidatePath('/settings');
 }
 async function saveTeam(fd: FormData) {
@@ -44,9 +50,11 @@ async function wipe(fd: FormData) {
   await deleteAllTeamData(u.teamId, u.id); back('팀의 상담 데이터를 모두 삭제했습니다', true);
 }
 
-export default async function Settings({ searchParams }: { searchParams: Promise<{ e?: string; ok?: string }> }) {
+export default async function Settings({ searchParams }: { searchParams: Promise<{ e?: string; ok?: string; issued?: string }> }) {
   const u = await pageUser('manage_team');
-  const { e, ok } = await searchParams;
+  const { e, ok, issued } = await searchParams;
+  let flash: { email: string; temp: string } | null = null;
+  if (issued) { try { flash = JSON.parse((await cookies()).get('ci_flash_pw')?.value ?? 'null'); } catch { flash = null; } }
   const users = await (await db()).all('SELECT id, email, name, role, active, created_at FROM users WHERE team_id = ? ORDER BY id', u.teamId) as Record<string, string | number>[];
   const t = await (await db()).get('SELECT * FROM teams WHERE id = ?', u.teamId) as Record<string, string | number | null>;
   const ai = await externalAiStatus(u.teamId);
@@ -55,6 +63,8 @@ export default async function Settings({ searchParams }: { searchParams: Promise
     <>
       <h1>설정 · 권한 · 삭제 정책</h1>
       {e && <p className="alert err">{e}</p>}{ok && <p className="alert ok">{ok}</p>}
+      {issued && (flash ? <p className="alert ok">{flash.email} 임시 비밀번호: <b style={{ fontFamily: 'monospace', fontSize: 15 }}>{flash.temp}</b> — 본인에게 직접 전달하세요(첫 로그인 때 바꿔야 함). 1분 뒤에는 다시 볼 수 없습니다.</p>
+        : <p className="alert">임시 비밀번호 표시 시간이 지났습니다. 필요하면 ‘비밀번호 초기화’로 다시 발급하세요.</p>)}
       <div className="card section"><h2>팀원과 권한</h2>
         <table className="t"><thead><tr><th>이름</th><th>이메일</th><th>역할</th><th>상태</th><th></th></tr></thead>
           <tbody>{users.map(m => <tr key={m.id}><td>{m.name}</td><td>{m.email}</td>
