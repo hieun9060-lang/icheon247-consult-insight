@@ -21,6 +21,7 @@ export default async function Upload() {
     <>
       <h1>상담 자료 업로드</h1>
       <p className="sub">같은 고객이 다시 올라오면 연락처 해시로 묶어 누적 반영(upsert)합니다. 이미 있는 상담 기록은 다시 쌓이지 않습니다.</p>
+      <p className="alert ok noprint">정확한 분석을 위해 <a href="/upload-template.xlsx" download="이천247 상담일지 업로드 양식.xlsx"><b>업로드용 상담일지 양식</b></a>에 맞춰 올려 주세요. 양식의 제목을 그대로 두면 열이 자동으로 정확히 연결됩니다.</p>
       <UploadWizard today={todayKST()} />
       <div className="card section"><h2>업로드 이력</h2>
         <table className="t"><thead><tr><th>#</th><th>일시(UTC)</th><th>올린 사람</th><th>형식</th><th className="n">행</th><th>기준일</th><th>결과</th><th></th></tr></thead>

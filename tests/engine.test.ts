@@ -132,3 +132,27 @@ describe('제목 행 인식', () => {
     expect(m).toEqual(['ignore', 'student_name', 'track', 'gender', 'school_type', 'birth', 'student_phone', 'parent_name', 'parent_phone', 'channel', 'first_counselor', 'inquiry_summary', 'assignee', 'status_date', 'status', 'history', 'latest_note']);
   });
 });
+
+describe('업로드용 양식', () => {
+  it('양식 파일의 제목을 정확히 인식하고 날짜·상태를 읽는다', async () => {
+    const fs = await import('node:fs');
+    const { parseInput } = await import('../lib/engine/parse');
+    const { autoMap } = await import('../lib/engine/mapping');
+    const buf = fs.readFileSync('samples/sample_4_template_filled.xlsx');
+    const t = await parseInput({ filename: 'x.xlsx', data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer });
+    expect(t.rows).toHaveLength(3);
+    const m = autoMap(t.rows, t.header);
+    expect(m.mapping).toEqual(['student_name', 'parent_name', 'student_phone', 'parent_phone', 'first_inquiry_date', 'channel', 'track', 'gender', 'school_type',
+      'consumer_question', 'counselor_guidance', 'first_counselor', 'status', 'status_date', 'history', 'assignee']);
+    const recs = t.rows.map((r, i) => normalizeRow(r, m.mapping, i, { secret: 's', ref: '2026-12-07' })!);
+    expect(recs[0].firstInquiryDate).toBe('2026-11-29');
+    expect(recs[0].firstInquiryEstimated).toBe(false);
+    expect(recs[0].statusType).toBe('visit_booked');
+    expect(recs[1].statusType).toBe('registered');
+    expect(recs[1].identKeys).toHaveLength(1); // 학부모 연락처만
+    const q = recs[0].activities.find(a => a.type === 'inquiry')!.segments;
+    expect(q.filter(s => s.role === 'question').map(s => s.text)).toEqual(['개강 일정', '기숙사 남녀 분리 여부']);
+    expect(q.filter(s => s.role === 'guidance').map(s => s.text)).toEqual(['코스픽 비용 안내']);
+    expect(JSON.stringify(recs)).not.toMatch(/가나다|0000-1111/);
+  });
+});

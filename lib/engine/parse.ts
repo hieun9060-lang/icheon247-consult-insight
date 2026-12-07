@@ -27,9 +27,29 @@ export function parseDelimited(text: string, delimiter?: string): string[][] {
   return res.data.map(r => r.map(clean));
 }
 
+// 셀 메모(코멘트)가 있는 파일을 exceljs 가 못 읽는 경우가 있어, 실패하면 메모만 떼어 내고 다시 읽는다(셀 값은 그대로)
+async function stripComments(buf: ArrayBuffer): Promise<ArrayBuffer> {
+  const JSZip = (await import('jszip')).default;
+  const zip = await JSZip.loadAsync(buf);
+  for (const name of Object.keys(zip.files)) {
+    if (/^xl\/comments\d*\.xml$|^xl\/threadedComments\/|^xl\/persons\/|^xl\/drawings\/vmlDrawing\d*\.vml$/.test(name)) zip.remove(name);
+    else if (/^xl\/worksheets\/_rels\/.*\.rels$/.test(name)) {
+      const x = await zip.file(name)!.async('string');
+      zip.file(name, x.replace(/<Relationship[^>]*Type="[^"]*\/(comments|vmlDrawing|threadedComment)"[^>]*\/>/g, ''));
+    } else if (/^xl\/worksheets\/sheet\d+\.xml$/.test(name)) {
+      const x = await zip.file(name)!.async('string');
+      zip.file(name, x.replace(/<legacyDrawing[^>]*\/>/g, ''));
+    } else if (name === '[Content_Types].xml') {
+      const x = await zip.file(name)!.async('string');
+      zip.file(name, x.replace(/<Override[^>]*PartName="\/xl\/(comments\d*\.xml|threadedComments[^"]*|persons[^"]*)"[^>]*\/>/g, ''));
+    }
+  }
+  return zip.generateAsync({ type: 'arraybuffer' });
+}
+
 export async function parseXlsx(buf: ArrayBuffer): Promise<string[][]> {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buf);
+  try { await wb.xlsx.load(buf); } catch { await wb.xlsx.load(await stripComments(buf)); }
   const ws = wb.worksheets[0];
   if (!ws) return [];
   const rows: string[][] = [];

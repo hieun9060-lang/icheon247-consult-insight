@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
     "next": "^15.5.29",
     "papaparse": "^5.7.1",
     "pg": "^8.23.1",

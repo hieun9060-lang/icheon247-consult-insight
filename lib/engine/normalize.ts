@@ -125,6 +125,7 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   const dated = activities.map(a => a.date).filter((d): d is string => !!d).sort();
   const firstInquiryDate = fi?.date ?? dated[0] ?? null;
   const firstInquiryEstimated = !fi;
+  if (fiRaw && !fi) warnings.push(`최초 문의일 "${fiRaw}" 을(를) 날짜로 읽지 못함 — 연도까지 날짜 형식으로 입력`);
   if (!firstInquiryDate) warnings.push('최초 문의일을 알 수 없음(불명)');
 
   // 최초 상담 내용 = 최초 문의 활동
