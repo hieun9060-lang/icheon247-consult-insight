@@ -61,7 +61,7 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   if (gapTopics.length) issues.push({ title: '질문은 많은데 안내 기록이 부족한 주제', detail: gapTopics.map(q => `${q.label}(${q.customers}명 질문, 안내 ${q.guidanceMentions}회)`).join(', '),
     action: `상담팀 회의에서 ${gapTopics.map(q => q.label).join('·')} 표준 답변을 정해 응대 가이드에 등록하고, 홈페이지 FAQ·블로그 콘텐츠로 선제 안내` });
   const noGuide = intentsInRange(ctx, w.weekStart, w.weekEnd, guides).slice(0, 5).filter(it => !it.teamEdited);
-  if (noGuide.length) issues.push({ title: '자주 나온 질문·고민 중 팀 확정 응대 문구가 없는 것', detail: noGuide.map(it => `${it.label}(${it.customers}명)`).join(', '), action: '상담팀 회의에서 7번 권장 응대 문구를 검토·확정해 상담원 간 안내 내용을 통일' });
+  if (noGuide.length) issues.push({ title: '자주 나온 질문·고민 중 팀 확정 응대 문구가 없는 것', detail: noGuide.map(it => `${it.label}(${it.customers}명)`).join(', '), action: '상담팀 회의에서 3번 권장 응대 문구를 검토·확정해 상담원 간 안내 내용을 통일' });
   if (cur.activeCustomers >= 5 && cur.no_answer / cur.activeCustomers >= 0.3) issues.push({ title: '부재 비율이 높음', detail: `이번 주 상담 고객 ${cur.activeCustomers}명 중 부재 ${cur.no_answer}명(${pct(cur.no_answer, cur.activeCustomers)}%)`,
     action: '통화 시간대를 오후·저녁으로 분산하고, 부재 시 문자(방문 예약 링크) 후속 안내' });
   const coh = (() => { const ids = new Set(ctx.customers.filter(x => x.firstInquiryDate && x.firstInquiryDate >= addDays(w.weekStart, -21) && x.firstInquiryDate <= w.weekEnd).map(x => x.id)); const v = new Set(ctx.activities.filter(a => ids.has(a.customerId) && (a.type === 'visit_booked' || a.type === 'visited')).map(a => a.customerId)); return { n: ids.size, v: v.size }; })();
@@ -127,15 +127,36 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   if (st.s + st.p) L.push(`- 질문한 사람: 학생 ${st.s} · 학부모 ${st.p} (화자가 드러난 문장 기준)`);
   L.push('');
 
-  // 3. 이번 주 소비자 질문
-  L.push('## 3. 이번 주 소비자가 한 질문 (주제별 대표 질문)', '');
-  if (!wq.topics.length && !wq.unclassified.length) L.push('- 이번 주 기록된 고객 질문 없음');
-  for (const t of wq.topics.slice(0, 6)) {
-    L.push(`- **${t.label}** (${t.customers}명)`);
-    for (const q of t.samples) L.push(`  - "${q.text}"${q.customers > 1 ? ` — ${q.customers}명` : ''}`);
+  // 3. 이번 주 고객 질문과 권장 응대 — 질문 현황 · 응대 가이드 · 상담팀 확인 사항을 한 곳에
+  const intents = intentsInRange(ctx, w.weekStart, w.weekEnd, guides).slice(0, 10);
+  const cell = (s: string) => s.replace(/\r?\n+/g, ' ').replace(/\|/g, '／').trim();
+  L.push('## 3. 이번 주 고객 질문과 권장 응대', '');
+  if (!intents.length && !wq.unclassified.length) L.push('- 이번 주 상담 기록에서 찾은 고객 질문·고민 없음', '');
+  if (intents.length) {
+    L.push('### 질문 유형 및 발생 현황', '', '| 구분 | 학생·학부모 질문 | 이번 주 문의 | 지난주 대비 | 유형 | 문구 상태 |', '|---|---|---:|---:|---|---|');
+    intents.forEach((it, i) => { const d = it.customers - it.prevCustomers;
+      L.push(`| Q${i + 1} | ${cell(it.question)} | ${it.customers}명 | ${arrow(d)}${d ? '명' : ''} | ${it.label} | ${it.teamEdited ? '팀 확정 문구' : '기본 문구·팀 검토 필요'} |`); });
+    L.push('', '### 권장 응대', '', '| 구분 | 실제 문의 표현 예시 | 권장 응대 |', '|---|---|---|');
+    intents.forEach((it, i) => L.push(`| Q${i + 1} | ${it.phrasings.length ? it.phrasings.slice(0, 3).map(p => `"${cell(p)}"`).join('<br>') : '-'} | ${cell(it.answer)} |`));
+    L.push('');
   }
-  if (wq.unclassified.length) { L.push(`- **기타 질문**`); for (const q of wq.unclassified) L.push(`  - "${q.text}"`); }
-  L.push('', `> 질문 ${ins.questionSegments}건(주제 불명 ${ins.unclassifiedQuestions}건). 문장은 개인정보를 가린 원문입니다.`, '');
+  if (intents.length || wq.unclassified.length) {
+    L.push('### 상담팀 확인 사항', '');
+    if (intents.length) {
+      L.push('| 구분 | 유형 | 상담 때 추가로 확인할 것 |', '|---|---|---|');
+      intents.forEach((it, i) => L.push(`| Q${i + 1} | ${it.label} | ${cell(it.checks) || '-'} |`));
+      L.push('');
+      const draft = intents.map((it, i) => ({ it, q: `Q${i + 1}` })).filter(x => !x.it.teamEdited);
+      const blanks = intents.map((it, i) => ({ it, q: `Q${i + 1}` })).filter(x => /\[확인:/.test(x.it.answer));
+      if (draft.length) L.push(`- **응대 문구 확정 필요**: ${draft.map(x => `${x.q} ${x.it.label}`).join(', ')} — 기본 문구라 상담팀 회의에서 검토 후 확정`);
+      if (blanks.length) L.push(`- **학원 정보 채우기**: ${blanks.map(x => x.q).join(', ')} — 문구의 [확인: …] 부분을 수강료·일정 같은 운영 정보로 채우기`);
+    }
+    if (wq.unclassified.length) {
+      L.push('- **유형에 들어가지 않은 질문** — 응대 문구를 따로 정해야 하는지 확인');
+      for (const q of wq.unclassified) L.push(`  - "${q.text}"${q.customers > 1 ? ` — ${q.customers}명` : ''}`);
+    }
+    L.push('', `> 질문 ${ins.questionSegments}건(주제 불명 ${ins.unclassifiedQuestions}건). 실제 표현은 개인정보를 가린 원문입니다. 응대 문구는 '상담팀 회의' 화면에서 확정하면 다음 보고서부터 그대로 실립니다.`, '');
+  }
 
   // 4. 재컨택 결과
   L.push('## 4. 재컨택 결과', '');
@@ -177,18 +198,6 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   }
   L.push('');
 
-  // 7. 다음 주 상담팀 권장 응대 가이드
-  const intents = intentsInRange(ctx, w.weekStart, w.weekEnd, guides);
-  L.push('## 7. 다음 주 상담팀 권장 응대 가이드', '');
-  if (!intents.length) L.push('- 이번 주 상담 기록에서 찾은 질문·고민 유형 없음', '');
-  intents.slice(0, 7).forEach((it, i) => {
-    L.push(`### Q${i + 1}. ${it.question}`, '');
-    L.push(`- 이번 주 ${it.customers}명 (지난주 ${it.prevCustomers}명 ${arrow(it.customers - it.prevCustomers)}) · 유형: ${it.label}${it.teamEdited ? ' · 팀 확정 문구' : ' · 기본 문구(팀 검토 필요)'}`);
-    if (it.phrasings.length) L.push(`- 실제 표현: ${it.phrasings.map(p => `"${p}"`).join(', ')}`);
-    L.push('', '**권장 응대**', '', it.answer, '', `**추가 확인:** ${it.checks}`, '');
-  });
-  if (intents.some(it => /\[확인:/.test(it.answer))) L.push('> [확인: …] 표시는 학원 운영 정보로 채워야 하는 부분입니다. 상담팀 회의 화면에서 문구를 확정하면 다음 보고서부터 그 문구가 실립니다.', '');
-
   // 부록
   L.push('## 부록 A. 누적 세부', '');
   L.push('### 상담 구분(전화·방문·온라인)별', '', '| 상담 구분 | 고객 | 방문 | 등록 | 등록률 |', '|---|---:|---:|---:|---|');
@@ -220,7 +229,7 @@ export function mdToHtml(md: string, title: string): string {
   const inline = (s: string) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
   const out: string[] = []; let table: string[][] | null = null; let list = false; let ol = false;
   const closeOl = () => { if (ol) { out.push('</ol>'); ol = false; } };
-  const flushTable = () => { if (!table) return; const [h, , ...b] = table; out.push('<table><thead><tr>' + h.map(c => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>' + b.map(r => '<tr>' + r.map(c => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table>'); table = null; };
+  const flushTable = () => { if (!table) return; const [h, , ...b] = table; const td = (c: string) => inline(c).replace(/&lt;br&gt;/g, '<br>'); out.push('<table><thead><tr>' + h.map(c => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>' + b.map(r => '<tr>' + r.map(c => `<td>${td(c)}</td>`).join('') + '</tr>').join('') + '</tbody></table>'); table = null; };
   for (const line of md.split('\n')) {
     if (/^\d+\. /.test(line)) { if (list) { out.push('</ul>'); list = false; } flushTable(); if (!ol) { out.push('<ol>'); ol = true; } out.push(`<li>${inline(line.replace(/^\d+\. /, ''))}</li>`); continue; }
     closeOl();

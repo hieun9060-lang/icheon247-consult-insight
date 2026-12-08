@@ -77,7 +77,7 @@ export default async function Meeting({ searchParams }: { searchParams: Promise<
       </div>
 
       <div className="card section"><div className="row"><h2 style={{ margin: 0 }}>다음 주 상담팀 권장 응대 가이드</h2><div className="spacer" /><a className="btn" href={`/api/export?kind=guides-md&week=${w.weekStart}`}>가이드 내려받기</a></div>
-        <p className="note">{w.label} 상담 기록에서 많이 나온 고객 질문·고민 유형 순서입니다. 문구를 고쳐 저장하면 팀 확정 문구로 바뀌어 보고서 7번과 다음 주 가이드에 그대로 실립니다. [확인: …] 부분은 학원 운영 정보로 채워 주세요.</p>
+        <p className="note">{w.label} 상담 기록에서 많이 나온 고객 질문·고민 유형 순서입니다. 문구를 고쳐 저장하면 팀 확정 문구로 바뀌어 보고서 3번과 다음 주 가이드에 그대로 실립니다. [확인: …] 부분은 학원 운영 정보로 채워 주세요.</p>
         {!intents.length && <p className="note">이번 주 상담 기록에서 찾은 유형이 없습니다.</p>}
         <div className="grid g2">{intents.map((it, i) => (
           <form key={it.id} action={saveGuide} className="card grid" style={{ padding: 12 }}>
