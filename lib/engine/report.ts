@@ -1,8 +1,8 @@
-import { weekly, weeklySeries, cumulative, insights, followUps, Ctx, MIN_N } from './analyze';
+import { period, periodSeries, cumulative, insights, followUps, Ctx, MIN_N } from './analyze';
 import { recontactAnalysis, OUTCOMES } from './recontact';
 import { conceptsIn } from './text';
 import { DEFAULT_CONCEPTS } from './lexicon';
-import { addDays } from './dates';
+import { addDays, Unit, UNIT_WORDS, shiftPeriod } from './dates';
 import { intentsInRange } from './intents';
 
 type Rate = { num: number; den: number; pct: number | null; small: boolean };
@@ -41,16 +41,19 @@ export function weekQuestions(ctx: Ctx, from: string, to: string, perTopic = 3) 
   return { topics, unclassified: pick(unclassified) };
 }
 
-export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [], withEvidence = true, notes: ReportNotes = {}, actions: ActionRow[] = [], today?: string) {
-  const w = weekly(ctx, anyDate);
+export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [], withEvidence = true, notes: ReportNotes = {}, actions: ActionRow[] = [], today?: string, unit: Unit = 'week') {
+  const W = UNIT_WORDS[unit];
+  const w = period(ctx, unit, anyDate);
   const c = cumulative(ctx);
   const ins = w.insights;
   const all = insights(ctx);
-  const series = weeklySeries(ctx, w.weekStart, 5);
-  const prev4 = series.slice(0, 4);
-  const avg4 = (k: keyof typeof w.current) => Math.round((prev4.reduce((s, x) => s + (x as unknown as Record<string, number>)[k], 0) / 4) * 10) / 10;
-  const prevIns = insights({ ...ctx, activities: ctx.activities.filter(a => a.date && a.date >= addDays(w.weekStart, -7) && a.date <= addDays(w.weekStart, -1)) });
-  const prevRc = recontactAnalysis(ctx, addDays(w.weekStart, -7), addDays(w.weekStart, -1));
+  const series = periodSeries(ctx, unit, w.weekStart, W.avgN + 1);
+  const prev4 = series.slice(0, W.avgN);
+  const avg4 = (k: keyof typeof w.current) => Math.round((prev4.reduce((s, x) => s + (x as unknown as Record<string, number>)[k], 0) / W.avgN) * 10) / 10;
+  // 최근 N기간 / 그 전 N기간 (신규 문의 묶음 전환율용)
+  const recentFrom = shiftPeriod(unit, w.weekStart, -(W.avgN - 1)), beforeFrom = shiftPeriod(unit, w.weekStart, -(2 * W.avgN - 1)), beforeTo = addDays(recentFrom, -1);
+  const prevIns = insights({ ...ctx, activities: ctx.activities.filter(a => a.date && a.date >= w.prevStart && a.date <= w.prevEnd) });
+  const prevRc = recontactAnalysis(ctx, w.prevStart, w.prevEnd);
   const wq = weekQuestions(ctx, w.weekStart, w.weekEnd);
   const fu = followUps(ctx, today ?? w.weekEnd);
   const cur = w.current, prv = w.previous;
@@ -60,34 +63,34 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   const gapTopics = ins.questionConcepts.filter(q => q.gap && q.customers >= 2);
   if (gapTopics.length) issues.push({ title: '질문은 많은데 안내 기록이 부족한 주제', detail: gapTopics.map(q => `${q.label}(${q.customers}명 질문, 안내 ${q.guidanceMentions}회)`).join(', '),
     action: `상담팀 회의에서 ${gapTopics.map(q => q.label).join('·')} 표준 답변을 정해 응대 가이드에 등록하고, 홈페이지 FAQ·블로그 콘텐츠로 선제 안내` });
-  const noGuide = intentsInRange(ctx, w.weekStart, w.weekEnd, guides).slice(0, 5).filter(it => !it.teamEdited);
+  const noGuide = intentsInRange(ctx, w.weekStart, w.weekEnd, guides, { from: w.prevStart, to: w.prevEnd }).slice(0, 5).filter(it => !it.teamEdited);
   if (noGuide.length) issues.push({ title: '자주 나온 질문·고민 중 팀 확정 응대 문구가 없는 것', detail: noGuide.map(it => `${it.label}(${it.customers}명)`).join(', '), action: '상담팀 회의에서 3번 권장 응대 문구를 검토·확정해 상담원 간 안내 내용을 통일' });
-  if (cur.activeCustomers >= 5 && cur.no_answer / cur.activeCustomers >= 0.3) issues.push({ title: '부재 비율이 높음', detail: `이번 주 상담 고객 ${cur.activeCustomers}명 중 부재 ${cur.no_answer}명(${pct(cur.no_answer, cur.activeCustomers)}%)`,
+  if (cur.activeCustomers >= 5 && cur.no_answer / cur.activeCustomers >= 0.3) issues.push({ title: '부재 비율이 높음', detail: `${W.cur} 상담 고객 ${cur.activeCustomers}명 중 부재 ${cur.no_answer}명(${pct(cur.no_answer, cur.activeCustomers)}%)`,
     action: '통화 시간대를 오후·저녁으로 분산하고, 부재 시 문자(방문 예약 링크) 후속 안내' });
-  const coh = (() => { const ids = new Set(ctx.customers.filter(x => x.firstInquiryDate && x.firstInquiryDate >= addDays(w.weekStart, -21) && x.firstInquiryDate <= w.weekEnd).map(x => x.id)); const v = new Set(ctx.activities.filter(a => ids.has(a.customerId) && (a.type === 'visit_booked' || a.type === 'visited')).map(a => a.customerId)); return { n: ids.size, v: v.size }; })();
-  if (coh.n >= 10 && coh.v / coh.n < 0.25) issues.push({ title: '문의 대비 방문 전환이 낮음', detail: `최근 4주 신규 문의 ${coh.n}명 중 방문(예약 포함) ${coh.v}명(${pct(coh.v, coh.n)}%)`,
+  const coh = (() => { const ids = new Set(ctx.customers.filter(x => x.firstInquiryDate && x.firstInquiryDate >= recentFrom && x.firstInquiryDate <= w.weekEnd).map(x => x.id)); const v = new Set(ctx.activities.filter(a => ids.has(a.customerId) && (a.type === 'visit_booked' || a.type === 'visited')).map(a => a.customerId)); return { n: ids.size, v: v.size }; })();
+  if (coh.n >= 10 && coh.v / coh.n < 0.25) issues.push({ title: '문의 대비 방문 전환이 낮음', detail: `${W.recent} 신규 문의 ${coh.n}명 중 방문(예약 포함) ${coh.v}명(${pct(coh.v, coh.n)}%)`,
     action: '첫 상담 마무리에서 방문상담 날짜를 바로 잡도록 스크립트 보강, 방문 예약자 대상 전일 확인 연락' });
   const rcTa = w.recontact.outcomes.find(o => o.key === '타학원')?.n ?? 0;
-  if (rcTa > 0) issues.push({ title: '재컨택 중 타학원 이탈 발생', detail: `이번 주 ${rcTa}건${w.recontact.competitors.length ? ` (${w.recontact.competitors.map(x => x.key).join(', ')})` : ''}`,
+  if (rcTa > 0) issues.push({ title: '재컨택 중 타학원 이탈 발생', detail: `${W.cur} ${rcTa}건${w.recontact.competitors.length ? ` (${w.recontact.competitors.map(x => x.key).join(', ')})` : ''}`,
     action: '이탈 학원과의 차이(관리·시설·코스픽·수강료) 비교 자료를 상담 자료에 추가하고, 비교 중 고객에게 우선 재컨택' });
   const rcScore = w.recontact.outcomes.find(o => o.key === '성적 발표 후')?.n ?? 0;
-  if (rcScore > 0) issues.push({ title: '성적 발표 후 결정하겠다는 고객', detail: `이번 주 ${rcScore}건`, action: '성적 발표 직후 1~2일 안에 재컨택 일정을 잡고, 성적대별 반·코스 안내 자료 준비' });
+  if (rcScore > 0) issues.push({ title: '성적 발표 후 결정하겠다는 고객', detail: `${W.cur} ${rcScore}건`, action: '성적 발표 직후 1~2일 안에 재컨택 일정을 잡고, 성적대별 반·코스 안내 자료 준비' });
   const hold = ins.holdReasons.filter(h => h.customers >= 2);
   if (hold.length) issues.push({ title: '보류 사유', detail: hold.map(h => `${h.key} ${h.customers}명`).join(', '),
     action: hold.map(h => h.key === '비용 부담' ? '할인·분납 안내 스크립트 정리' : h.key === '가족 상의' ? '부모 동반 방문상담 제안' : h.key === '타 기숙 비교' ? '비교표 제공' : h.key === '수능 결과 대기' ? '성적 발표 후 재컨택 예약' : '재컨택 일정 지정').join(' · ') });
   const overdue = fu.filter(x => x.due === 'overdue').length;
   const stale = fu.filter(x => (x.idleDays ?? 0) >= 14).length;
-  if (overdue || stale) issues.push({ title: '연락이 밀린 고객', detail: `재컨택 예정일 지남 ${overdue}명 · 2주 이상 연락 없음 ${stale}명`, action: '다음 상담 대상 목록 기준으로 담당자별 배분 후 이번 주 안에 연락' });
+  if (overdue || stale) issues.push({ title: '연락이 밀린 고객', detail: `재컨택 예정일 지남 ${overdue}명 · 2주 이상 연락 없음 ${stale}명`, action: '다음 상담 대상 목록 기준으로 담당자별 배분 후 빠른 시일 안에 연락' });
   if (c.unknownChannel / Math.max(1, c.customers) > 0.3) issues.push({ title: '데이터 품질: 상담 구분 미기재', detail: `전체 ${c.customers}명 중 ${c.unknownChannel}명`, action: '상담 시트 상담 구분(전화·방문·온라인) 칸 필수 입력' });
 
   const L: string[] = [];
-  L.push(`# 이투스247 이천기숙학원 상담 주간 보고`, '');
-  L.push(`- 대상 주차: **${w.label}** · 비교: 지난주(${w.prevLabel}), 직전 4주 평균`);
+  L.push(`# 이투스247 이천기숙학원 상담 ${W.reportTitle}`, '');
+  L.push(`- 대상 기간: **${w.label}** · 비교: ${W.prev}(${w.prevLabel}), ${W.avg}`);
   L.push(`- 자료 범위: ${c.range.from ?? '불명'} ~ ${c.range.to ?? '불명'} · 누적 고객 ${c.customers}명`, '');
 
   // 1. 주요 실적
   L.push('## 1. 주요 실적', '');
-  L.push('| 지표 | 이번 주 | 지난주 | 증감 | 직전 4주 평균 |', '|---|---:|---:|---:|---:|');
+  L.push(`| 지표 | ${W.cur} | ${W.prev} | 증감 | ${W.avg} |`, '|---|---:|---:|---:|---:|');
   const rows: [string, keyof typeof cur][] = [['신규 문의 고객', 'newInquiries'], ['상담한 고객', 'activeCustomers'], ['방문 예약', 'visit_booked'], ['방문 완료', 'visited'], ['접수', 'applied'], ['등록', 'registered'], ['환불·취소', 'refunded'], ['재컨택', 'recontact'], ['부재', 'no_answer']];
   for (const [l, k] of rows) L.push(`| ${l} | ${cur[k]} | ${prv[k]} | ${arrow(w.delta[k])} | ${avg4(k)} |`);
   L.push('');
@@ -98,42 +101,42 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
     const v = new Set([...had('visit_booked'), ...had('visited')]);
     return { n: ids.size, visit: v.size, reg: had('registered').size };
   };
-  const c1 = cohort(w.weekStart, w.weekEnd), c4 = cohort(addDays(w.weekStart, -21), w.weekEnd), c4p = cohort(addDays(w.weekStart, -28), addDays(w.weekStart, -1));
-  L.push(`- 이번 주 신규 문의 ${c1.n}명 → 현재까지 방문(예약 포함) ${pctTxt(c1.visit, c1.n)} · 등록 ${pctTxt(c1.reg, c1.n)}`);
-  L.push(`- 최근 4주 신규 문의 ${c4.n}명 → 방문(예약 포함) ${pctTxt(c4.visit, c4.n)} · 등록 ${pctTxt(c4.reg, c4.n)} (그 전 4주: 방문 ${pctTxt(c4p.visit, c4p.n)} · 등록 ${pctTxt(c4p.reg, c4p.n)})`);
+  const c1 = cohort(w.weekStart, w.weekEnd), c4 = cohort(recentFrom, w.weekEnd), c4p = cohort(beforeFrom, beforeTo);
+  L.push(`- ${W.cur} 신규 문의 ${c1.n}명 → 현재까지 방문(예약 포함) ${pctTxt(c1.visit, c1.n)} · 등록 ${pctTxt(c1.reg, c1.n)}`);
+  L.push(`- ${W.recent} 신규 문의 ${c4.n}명 → 방문(예약 포함) ${pctTxt(c4.visit, c4.n)} · 등록 ${pctTxt(c4.reg, c4.n)} (${W.before}: 방문 ${pctTxt(c4p.visit, c4p.n)} · 등록 ${pctTxt(c4p.reg, c4p.n)})`);
   L.push(`- 누적: 문의 ${c.funnel[0].n} → 방문 예약 ${c.funnel[1].n} → 방문 ${c.funnel[2].n} → 접수 ${c.funnel[3].n} → 등록 ${c.funnel[4].n} (문의 대비 등록 ${pctTxt(c.funnel[4].n, c.funnel[0].n)}) · 환불·취소 ${c.refunded}`);
   if (c.byRegType.some(b => b.key !== '불명')) L.push(`- 누적 등록 구분: ${c.byRegType.filter(b => b.key !== '불명').map(b => `${b.key} ${b.registered}명`).join(', ')}`);
-  if (w.channels.length) L.push(`- 이번 주 신규 문의 상담 구분: ${w.channels.map(x => `${x.key} ${x.n}`).join(', ')}`);
+  if (w.channels.length) L.push(`- ${W.cur} 신규 문의 상담 구분: ${w.channels.map(x => `${x.key} ${x.n}`).join(', ')}`);
   L.push('');
   if (notes.highlights) L.push('**팀 코멘트**', '', notes.highlights, '');
 
   // 2. 주요 소비자 변화
-  L.push('## 2. 주요 소비자 변화 (지난주 대비)', '');
+  L.push(`## 2. 주요 소비자 변화 (${W.prev} 대비)`, '');
   const prevMap = new Map(prevIns.questionConcepts.map(q => [q.id, q.customers]));
   const changes = ins.questionConcepts.map(q => ({ label: q.label, now: q.customers, before: prevMap.get(q.id) ?? 0 }))
     .concat(prevIns.questionConcepts.filter(q => !ins.questionConcepts.some(x => x.id === q.id)).map(q => ({ label: q.label, now: 0, before: q.customers })))
     .sort((a, b) => Math.abs(b.now - b.before) - Math.abs(a.now - a.before));
   if (changes.length) {
-    L.push('| 관심 주제 | 이번 주 | 지난주 | 변화 |', '|---|---:|---:|---|');
+    L.push(`| 관심 주제 | ${W.cur} | ${W.prev} | 변화 |`, '|---|---:|---:|---|');
     for (const x of changes.slice(0, 8)) L.push(`| ${x.label} | ${x.now}명 | ${x.before}명 | ${x.before === 0 && x.now > 0 ? '새로 등장' : arrow(x.now - x.before)} |`);
     L.push('');
-  } else L.push('- 두 주 모두 분류된 질문 없음', '');
+  } else L.push('- 두 기간 모두 분류된 질문 없음', '');
   const s0 = ins.sentiment, s1 = prevIns.sentiment;
   L.push(`- 반응(고객 수): 긍정 ${s0.positive}(${arrow(s0.positive - s1.positive)}) · 부정 ${s0.negative}(${arrow(s0.negative - s1.negative)}) · 보류 ${s0.hold}(${arrow(s0.hold - s1.hold)}) · 불명 ${s0.unknown}`);
   L.push(`- 보류 사유: ${ins.holdReasons.map(h => `${h.key} ${h.customers}명`).join(', ') || '없음'}`);
-  L.push(`- 타 기숙·브랜드 비교: ${ins.competitors.map(h => `${h.key} ${h.customers}명`).join(', ') || '없음'} (지난주 ${prevIns.competitors.reduce((s, h) => s + h.customers, 0)}명)`);
+  L.push(`- 타 기숙·브랜드 비교: ${ins.competitors.map(h => `${h.key} ${h.customers}명`).join(', ') || '없음'} (${W.prev} ${prevIns.competitors.reduce((s, h) => s + h.customers, 0)}명)`);
   L.push(`- 할인·프로모션 언급: ${ins.promotions.map(h => `${h.key} ${h.customers}명`).join(', ') || '없음'}`);
   const st = ins.questionConcepts.reduce((a, q) => ({ s: a.s + q.student, p: a.p + q.parent }), { s: 0, p: 0 });
   if (st.s + st.p) L.push(`- 질문한 사람: 학생 ${st.s} · 학부모 ${st.p} (화자가 드러난 문장 기준)`);
   L.push('');
 
   // 3. 이번 주 고객 질문과 권장 응대 — 질문 현황 · 응대 가이드 · 상담팀 확인 사항을 한 곳에
-  const intents = intentsInRange(ctx, w.weekStart, w.weekEnd, guides).slice(0, 10);
+  const intents = intentsInRange(ctx, w.weekStart, w.weekEnd, guides, { from: w.prevStart, to: w.prevEnd }).slice(0, 10);
   const cell = (s: string) => s.replace(/\r?\n+/g, ' ').replace(/\|/g, '／').trim();
-  L.push('## 3. 이번 주 고객 질문과 권장 응대', '');
-  if (!intents.length && !wq.unclassified.length) L.push('- 이번 주 상담 기록에서 찾은 고객 질문·고민 없음', '');
+  L.push(`## 3. ${W.cur} 고객 질문과 권장 응대`, '');
+  if (!intents.length && !wq.unclassified.length) L.push(`- ${W.cur} 상담 기록에서 찾은 고객 질문·고민 없음`, '');
   if (intents.length) {
-    L.push('### 질문 유형 및 발생 현황', '', '| 구분 | 학생·학부모 질문 | 이번 주 문의 | 지난주 대비 | 유형 | 문구 상태 |', '|---|---|---:|---:|---|---|');
+    L.push('### 질문 유형 및 발생 현황', '', `| 구분 | 학생·학부모 질문 | ${W.cur} 문의 | ${W.prev} 대비 | 유형 | 문구 상태 |`, '|---|---|---:|---:|---|---|');
     intents.forEach((it, i) => { const d = it.customers - it.prevCustomers;
       L.push(`| Q${i + 1} | ${cell(it.question)} | ${it.customers}명 | ${arrow(d)}${d ? '명' : ''} | ${it.label} | ${it.teamEdited ? '팀 확정 문구' : '기본 문구·팀 검토 필요'} |`); });
     L.push('', '### 권장 응대', '', '| 구분 | 실제 문의 표현 예시 | 권장 응대 |', '|---|---|---|');
@@ -162,11 +165,11 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   L.push('## 4. 재컨택 결과', '');
   const wr = w.recontact;
   if (wr.recorded) {
-    L.push(`- 이번 주 ${wr.events}건(고객 ${wr.customers}명) · 지난주 ${prevRc.events}건`);
-    L.push('', '| 결과 | 이번 주 | 지난주 |', '|---|---:|---:|');
+    L.push(`- ${W.cur} ${wr.events}건(고객 ${wr.customers}명) · ${W.prev} ${prevRc.events}건`);
+    L.push('', `| 결과 | ${W.cur} | ${W.prev} |`, '|---|---:|---:|');
     for (const o of OUTCOMES) { const a = wr.outcomes.find(x => x.key === o)?.n ?? 0, b = prevRc.outcomes.find(x => x.key === o)?.n ?? 0; if (a || b) L.push(`| ${o} | ${a} | ${b} |`); }
     if (wr.competitors.length) L.push('', `- 타학원: ${wr.competitors.map(x => `${x.key} ${x.n}`).join(', ')}`);
-  } else L.push('- 이번 주 재컨택 기록 없음');
+  } else L.push(`- ${W.cur} 재컨택 기록 없음`);
   const rc = c.recontact;
   if (rc.recorded) {
     L.push('', `- 누적: 재컨택 ${rc.events}건 · 고객 ${rc.customers}명 · 재컨택한 고객 등록률 ${fmtRate(rc.regRecontacted)} / 재컨택 없는 고객 ${fmtRate(rc.regNotRecontacted)}`);
@@ -181,7 +184,7 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   if (issues.length) {
     if (notes.improvements) L.push('**데이터에서 발견된 항목(자동)**', '');
     issues.forEach((x, i) => L.push(`${i + 1}. **${x.title}** — ${x.detail}`));
-  } else if (!notes.improvements) L.push('- 이번 주 자동 진단 항목 없음');
+  } else if (!notes.improvements) L.push(`- ${W.cur} 자동 진단 항목 없음`);
   L.push('');
 
   // 6. 향후 대응방향

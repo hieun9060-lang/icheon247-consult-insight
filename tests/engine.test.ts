@@ -239,3 +239,17 @@ describe('응대 문구 기본값(공개 저장소용)', () => {
     expect(competitorsIn('시대인재 기숙이랑 비교 중')).toEqual(['시대인재']);
   });
 });
+
+describe('기간 단위(일·주·월)', () => {
+  it('기간 시작·끝·이동·이름', async () => {
+    const { periodStart, periodEnd, shiftPeriod, periodLabel } = await import('../lib/engine/dates');
+    expect(periodStart('month', '2026-12-09')).toBe('2026-12-01');
+    expect(periodEnd('month', '2026-02-01')).toBe('2026-02-28');
+    expect(shiftPeriod('month', '2026-01-01', -1)).toBe('2025-12-01');
+    expect(shiftPeriod('month', '2026-12-01', 1)).toBe('2027-01-01');
+    expect(periodStart('week', '2026-12-09')).toBe('2026-12-07');
+    expect(periodEnd('day', '2026-12-09')).toBe('2026-12-09');
+    expect(periodLabel('day', '2026-12-09')).toBe('12/9(수)');
+    expect(periodLabel('month', '2026-12-01')).toBe('2026년 12월');
+  });
+});

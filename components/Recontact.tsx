@@ -5,13 +5,13 @@ import type { recontactAnalysis } from '../lib/engine/recontact';
 import { OUTCOMES } from '../lib/engine/recontact';
 
 type R = ReturnType<typeof recontactAnalysis>;
-export function RecontactPanel({ r, u, scope }: { r: R; u: SessionUser; scope: 'week' | 'all' }) {
+export function RecontactPanel({ r, u, scope, curLabel = '이번 주' }: { r: R; u: SessionUser; scope: 'week' | 'all'; curLabel?: string }) {
   if (!r.recorded) return (
     <div className="card section"><h2>재컨택 분석</h2>
-      <p className="note">{scope === 'week' ? '이번 주 재컨택 기록이 없습니다.' : '아직 재컨택 기록이 없습니다.'} 상담 시트의 ‘재컨택일’과 ‘재컨택 구분’이 들어 있는 파일을 올리면, 올릴 때마다 그 시점의 재컨택이 이력으로 쌓입니다.</p></div>);
+      <p className="note">{scope === 'week' ? `${curLabel} 재컨택 기록이 없습니다.` : '아직 재컨택 기록이 없습니다.'} 상담 시트의 ‘재컨택일’과 ‘재컨택 구분’이 들어 있는 파일을 올리면, 올릴 때마다 그 시점의 재컨택이 이력으로 쌓입니다.</p></div>);
   return (
     <div className="card section">
-      <h2>재컨택 분석 {scope === 'week' ? '(이번 주)' : '(누적)'}</h2>
+      <h2>재컨택 분석 {scope === 'week' ? `(${curLabel})` : '(누적)'}</h2>
       <p className="note">재컨택 {r.events}건 · 고객 {r.customers}명 · 고객당 평균 {r.perCustomer}회{r.avgGapDays != null && scope === 'all' ? ` · 재컨택 간 평균 ${r.avgGapDays}일` : ''} · 재컨택한 고객 등록률 <RateCell r={r.regRecontacted} /> / 재컨택 없는 고객 <RateCell r={r.regNotRecontacted} /></p>
       <div className="grid g2">
         <div><h3>재컨택 결과 (재컨택 구분 기준)</h3>

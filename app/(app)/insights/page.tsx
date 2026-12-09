@@ -1,15 +1,21 @@
-import { pageUser } from '../../../lib/server/page';
+import { pageUser, pickDate } from '../../../lib/server/page';
+import { asUnit, periodStart, periodEnd, periodLabel, UNIT_WORDS, todayKST } from '../../../lib/engine/dates';
 import { loadCtx } from '../../../lib/server/store';
 import { insights } from '../../../lib/engine/analyze';
 import { BarList } from '../../../components/Charts';
-import { Evidence, RateCell } from '../../../components/Ui';
+import { Evidence, RateCell, PeriodPicker } from '../../../components/Ui';
 import { externalAiStatus } from '../../../lib/server/ai';
 
 export default async function Insights({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const u = await pageUser();
   const sp = await searchParams;
-  const from = /^\d{4}-\d{2}-\d{2}$/.test(sp.from ?? '') ? sp.from : '';
-  const to = /^\d{4}-\d{2}-\d{2}$/.test(sp.to ?? '') ? sp.to : '';
+  // 기간: ?unit=day|week|month&date= (일·주·월 단위) 또는 ?from=&to= (직접 지정)
+  const unit = sp.unit ? asUnit(sp.unit) : null;
+  const pdate = pickDate(sp.date);
+  const pstart = unit ? periodStart(unit, pdate) : '';
+  const from = unit ? pstart : /^\d{4}-\d{2}-\d{2}$/.test(sp.from ?? '') ? sp.from : '';
+  const to = unit ? periodEnd(unit, pstart) : /^\d{4}-\d{2}-\d{2}$/.test(sp.to ?? '') ? sp.to : '';
+  const today = todayKST();
   const ctx = await loadCtx(u.teamId);
   const sub = { ...ctx, activities: ctx.activities.filter(a => (!from || (a.date && a.date >= from)) && (!to || (a.date && a.date <= to))) };
   const ins = insights(sub);
@@ -18,12 +24,20 @@ export default async function Insights({ searchParams }: { searchParams: Promise
     <>
       <h1>인사이트 분석</h1>
       <p className="sub">소비자 직접 질문과 상담원 안내를 분리해 의미 묶음으로 집계 · 모든 수치에 표본 수 표시 · 근거 문장은 개인정보 마스킹</p>
-      <form className="row noprint card" style={{ padding: 12 }}>
-        <label className="f">시작일<input type="date" name="from" defaultValue={from} /></label>
-        <label className="f">종료일<input type="date" name="to" defaultValue={to} /></label>
-        <button className="btn">적용</button><a className="btn" href="/insights">전체 기간</a>
-        <div className="spacer" /><span className="tag">{ai.enabled ? '외부 AI 사용 가능(관리자 허용)' : '외부 AI 전송 차단됨(기본값) · 규칙 기반 분석'}</span>
-      </form>
+      <div className="card noprint" style={{ padding: 12 }}>
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <span className="note" style={{ margin: 0 }}>보는 기간</span>
+          <a className={`btn ${!unit && !from && !to ? 'primary' : ''}`} href="/insights">전체 기간</a>
+          {(['day', 'week', 'month'] as const).map(x => <a key={x} className={`btn ${unit === x ? 'primary' : ''}`} href={`/insights?unit=${x}&date=${unit ? pdate : today}`}>{UNIT_WORDS[x].name}</a>)}
+          <div className="spacer" /><span className="tag">{ai.enabled ? '외부 AI 사용 가능(관리자 허용)' : '외부 AI 전송 차단됨(기본값) · 규칙 기반 분석'}</span>
+        </div>
+        {unit && <div className="row section" style={{ gap: 6 }}><b>{periodLabel(unit, pstart)}</b><div className="spacer" /><PeriodPicker unit={unit} date={pdate} start={pstart} path="/insights" units={[]} /></div>}
+        <form className="row section" style={{ gap: 6 }}>
+          <label className="f">시작일<input type="date" name="from" defaultValue={from} /></label>
+          <label className="f">종료일<input type="date" name="to" defaultValue={to} /></label>
+          <button className="btn">직접 지정한 기간 적용</button>
+        </form>
+      </div>
       <p className="note">범위 내 상담 고객 {ins.customersInScope}명 · 질문 {ins.questionSegments}건(주제 불명 {ins.unclassifiedQuestions}) · 안내 {ins.guidanceSegments}건 · 전체 등록률 <RateCell r={ins.overallRegRate} /></p>
 
       <div className="card section"><h2>소비자가 직접 물은 주제</h2>

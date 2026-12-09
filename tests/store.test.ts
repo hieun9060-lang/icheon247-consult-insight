@@ -209,6 +209,11 @@ describe('원장 보고서', () => {
     expect(md).not.toContain('## 7.');
     expect(r.issues.length).toBeGreaterThan(0);
     expect(md).not.toMatch(/010-0000-\d{4}/);
+    const mo = directorReport(ctx, '2026-12-03', [], true, {}, [], '2026-12-07', 'month').markdown;
+    for (const h of ['월간 보고', '2026년 12월', '이번 달', '지난달', '직전 3개월 평균', '최근 3개월']) expect(mo).toContain(h);
+    expect(mo).not.toContain('이번 주');
+    const dy = directorReport(ctx, '2026-12-03', [], true, {}, [], '2026-12-07', 'day').markdown;
+    for (const h of ['일일 보고', '12/3(목)', '전날', '직전 7일 평균']) expect(dy).toContain(h);
     const html = mdToHtml(md, 't');
     expect(html).toContain('<ol>');
     expect(html).not.toContain('<script');

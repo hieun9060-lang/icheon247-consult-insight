@@ -67,3 +67,4 @@ details summary { cursor: pointer; color: var(--text-secondary); font-size: 12px
 .mapping td div.cell { max-height: 64px; overflow: hidden; white-space: pre-wrap; color: var(--text-secondary); }
 .pii { color: var(--bad); font-size: 11px; }
 @media print { .side, .noprint { display: none !important; } .shell { display: block; } main { padding: 0; } .card { border: none; } }
+.seg{display:inline-flex;gap:4px}

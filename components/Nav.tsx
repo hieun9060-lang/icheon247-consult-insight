@@ -7,7 +7,7 @@ export function Nav({ u }: { u: SessionUser }) {
       <div className="brand">상담 인사이트</div>
       <div className="team">{u.teamName} · 내부용</div>
       <div className="grp">현황</div>
-      {L('/dashboard', '주차별 대시보드')}
+      {L('/dashboard', '대시보드')}
       {L('/cumulative', '누적 현황')}
       {L('/insights', '인사이트 분석')}
       <div className="grp">보고·회의</div>

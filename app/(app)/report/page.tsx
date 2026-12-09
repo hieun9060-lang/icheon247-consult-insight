@@ -1,17 +1,17 @@
-import { pageUser, pickDate } from '../../../lib/server/page';
+import { pageUser, pickPeriod, noteKey } from '../../../lib/server/page';
 import { requireUser, can } from '../../../lib/server/auth';
 import { db, audit, now } from '../../../lib/server/db';
 import { loadCtx } from '../../../lib/server/store';
 import { directorReport, mdToHtml } from '../../../lib/engine/report';
 import { listGuides, listActions, getReportNotes } from '../../../lib/server/guides';
-import { weekStart, todayKST } from '../../../lib/engine/dates';
-import { WeekPicker } from '../../../components/Ui';
+import { periodStart, todayKST, UNIT_WORDS } from '../../../lib/engine/dates';
+import { PeriodPicker } from '../../../components/Ui';
 import { revalidatePath } from 'next/cache';
 
 async function saveNotes(fd: FormData) {
   'use server';
   const u = await requireUser('meeting');
-  const ws = String(fd.get('week') ?? ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(ws)) return;
+  const ws = String(fd.get('week') ?? ''); if (!/^([DM]:)?\d{4}-\d{2}-\d{2}$/.test(ws)) return;
   const t = (k: string) => String(fd.get(k) ?? '').trim().slice(0, 6000);
   const d = await db();
   await d.run('DELETE FROM report_notes WHERE team_id = ? AND week_start = ?', u.teamId, ws);
@@ -22,20 +22,21 @@ async function saveNotes(fd: FormData) {
 
 export default async function Report({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const u = await pageUser('view_evidence');
-  const date = pickDate((await searchParams).week);
-  const ws = weekStart(date);
+  const { unit, date } = pickPeriod(await searchParams);
+  const start = periodStart(unit, date);
+  const ws = noteKey(unit, start);
   const [ctx, guides, actions, notes] = await Promise.all([loadCtx(u.teamId), listGuides(u.teamId), listActions(u.teamId), getReportNotes(u.teamId, ws)]);
-  const r = directorReport(ctx, date, guides, true, notes, actions.map(a => ({ title: String(a.title), owner: a.owner as string, due: a.due as string, status: String(a.status) })), todayKST());
+  const r = directorReport(ctx, date, guides, true, notes, actions.map(a => ({ title: String(a.title), owner: a.owner as string, due: a.due as string, status: String(a.status) })), todayKST(), unit);
   const html = mdToHtml(r.markdown, '보고서');
   const body = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'));
   const editable = can(u.role, 'meeting');
   return (
     <>
-      <div className="row noprint"><h1>보고서</h1><div className="spacer" /><WeekPicker value={date} path="/report" /></div>
+      <div className="row noprint"><h1>{UNIT_WORDS[unit].name} 보고서</h1><div className="spacer" /><PeriodPicker unit={unit} date={date} start={start} path="/report" /></div>
       <div className="row noprint" style={{ margin: '8px 0 16px' }}>
-        <a className="btn" href={`/api/export?kind=report-html&week=${date}`}>HTML 내려받기</a>
-        <a className="btn" href={`/api/export?kind=report-md&week=${date}`}>Markdown 내려받기</a>
-        <a className="btn" href={`/api/export?kind=weekly-csv&week=${date}`}>주차별 수치 CSV</a>
+        <a className="btn" href={`/api/export?kind=report-html&unit=${unit}&date=${date}`}>HTML 내려받기</a>
+        <a className="btn" href={`/api/export?kind=report-md&unit=${unit}&date=${date}`}>Markdown 내려받기</a>
+        <a className="btn" href={`/api/export?kind=weekly-csv&unit=${unit}&date=${date}`}>{UNIT_WORDS[unit].name} 수치 CSV</a>
         <a className="btn" href={`/api/export?kind=cumulative-csv`}>누적 CSV</a>
         <span className="note">인쇄(Ctrl+P)하면 메뉴 없이 출력됩니다.</span>
       </div>

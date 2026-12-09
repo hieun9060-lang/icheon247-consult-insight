@@ -1,4 +1,4 @@
-import { weekStart, addDays, weekLabel, dayDiff } from './dates';
+import { weekStart, addDays, weekLabel, dayDiff, Unit, periodStart, periodEnd, shiftPeriod, periodLabel, periodShort } from './dates';
 import { DEFAULT_CONCEPTS, Concept, DEFAULT_COMPETITORS } from './lexicon';
 import { conceptsIn, competitorsIn, sentimentOf, holdReasons, promoMentions, speakerOf, Segment, Sentiment } from './text';
 import type { ActType } from './normalize';
@@ -34,24 +34,27 @@ function metricsFor(ctx: Ctx, from: string, to: string): WeekMetrics {
   return m;
 }
 
-export function weekly(ctx: Ctx, anyDateInWeek: string) {
-  const ws = weekStart(anyDateInWeek), we = addDays(ws, 6);
-  const ps = addDays(ws, -7), pe = addDays(ws, -1);
+/** 일·주·월 단위 기간 분석. 비교 대상은 바로 앞 기간(전날·지난주·지난달). */
+export function period(ctx: Ctx, unit: Unit, anyDate: string) {
+  const ws = periodStart(unit, anyDate), we = periodEnd(unit, ws);
+  const ps = shiftPeriod(unit, ws, -1), pe = periodEnd(unit, ps);
   const cur = metricsFor(ctx, ws, we), prev = metricsFor(ctx, ps, pe);
   const delta = Object.fromEntries(Object.keys(cur).map(k => [k, (cur as unknown as Record<string, number>)[k] - (prev as unknown as Record<string, number>)[k]]));
   const newC = ctx.customers.filter(c => c.firstInquiryDate && c.firstInquiryDate >= ws && c.firstInquiryDate <= we);
   const channels = countBy(newC.map(c => c.channel || UNKNOWN));
   const sub: Ctx = { ...ctx, activities: ctx.activities.filter(a => a.date && a.date >= ws && a.date <= we) };
-  return { weekStart: ws, weekEnd: we, label: weekLabel(ws), prevLabel: weekLabel(ps), current: cur, previous: prev, delta, channels, insights: insights(sub), recontact: recontactAnalysis(ctx, ws, we) };
+  return { unit, weekStart: ws, weekEnd: we, prevStart: ps, prevEnd: pe, label: periodLabel(unit, ws), prevLabel: periodLabel(unit, ps), current: cur, previous: prev, delta, channels, insights: insights(sub), recontact: recontactAnalysis(ctx, ws, we) };
 }
+export const weekly = (ctx: Ctx, anyDateInWeek: string) => period(ctx, 'week', anyDateInWeek);
 
-export function weeklySeries(ctx: Ctx, endDate: string, weeks = 8) {
-  const last = weekStart(endDate);
-  return Array.from({ length: weeks }, (_, i) => {
-    const ws = addDays(last, -7 * (weeks - 1 - i));
-    return { weekStart: ws, label: weekLabel(ws), ...metricsFor(ctx, ws, addDays(ws, 6)) };
+export function periodSeries(ctx: Ctx, unit: Unit, endDate: string, n: number) {
+  const last = periodStart(unit, endDate);
+  return Array.from({ length: n }, (_, i) => {
+    const ws = shiftPeriod(unit, last, -(n - 1 - i));
+    return { weekStart: ws, label: periodLabel(unit, ws), short: periodShort(unit, ws), ...metricsFor(ctx, ws, periodEnd(unit, ws)) };
   });
 }
+export const weeklySeries = (ctx: Ctx, endDate: string, weeks = 8) => periodSeries(ctx, 'week', endDate, weeks);
 
 function countBy(xs: string[]) {
   const m = new Map<string, number>();

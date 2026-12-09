@@ -1,9 +1,10 @@
 import { requireUser, HttpError } from '../../../lib/server/auth';
 import { loadCtx } from '../../../lib/server/store';
 import { directorReport, toCsv, mdToHtml, fmtRate } from '../../../lib/engine/report';
-import { weeklySeries, cumulative, followUps } from '../../../lib/engine/analyze';
+import { periodSeries, cumulative, followUps } from '../../../lib/engine/analyze';
 import { listGuides, listActions, getReportNotes } from '../../../lib/server/guides';
-import { todayKST, weekStart, addDays } from '../../../lib/engine/dates';
+import { todayKST, weekStart, addDays, asUnit, periodStart, UNIT_WORDS } from '../../../lib/engine/dates';
+import { noteKey } from '../../../lib/server/page';
 import { audit, db } from '../../../lib/server/db';
 import { intentsInRange } from '../../../lib/engine/intents';
 import { ACT_LABEL } from '../../../lib/engine/normalize';
@@ -16,7 +17,8 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const kind = url.searchParams.get('kind') ?? '';
-    const wk = url.searchParams.get('week');
+    const wk = url.searchParams.get('date') ?? url.searchParams.get('week');
+    const unit = asUnit(url.searchParams.get('unit'));
     const date = wk && /^\d{4}-\d{2}-\d{2}$/.test(wk) ? wk : todayKST();
     const u = await requireUser(kind === 'followups-csv' ? 'view_customers' : 'export');
     const ctx = await loadCtx(u.teamId);
@@ -24,13 +26,13 @@ export async function GET(req: Request) {
     switch (kind) {
       case 'report-md': case 'report-html': {
         const acts = (await listActions(u.teamId)).map(a => ({ title: String(a.title), owner: a.owner as string, due: a.due as string, status: String(a.status) }));
-        const md = directorReport(ctx, date, await listGuides(u.teamId), true, await getReportNotes(u.teamId, weekStart(date)), acts, todayKST()).markdown;
-        return kind === 'report-md' ? file(md, `원장보고서_${date}.md`, 'text/markdown') : file(mdToHtml(md, `원장보고서 ${date}`), `원장보고서_${date}.html`, 'text/html');
+        const md = directorReport(ctx, date, await listGuides(u.teamId), true, await getReportNotes(u.teamId, noteKey(unit, periodStart(unit, date))), acts, todayKST(), unit).markdown;
+        return kind === 'report-md' ? file(md, `보고서_${UNIT_WORDS[unit].name}_${date}.md`, 'text/markdown') : file(mdToHtml(md, `보고서 ${date}`), `보고서_${UNIT_WORDS[unit].name}_${date}.html`, 'text/html');
       }
       case 'weekly-csv': {
-        const s = weeklySeries(ctx, date, 12);
-        return file(toCsv([['주차', '신규문의', '신규(추정)', '상담고객', '상담기록', '부재', '재컨택', '재컨택예정', '방문예약', '방문', '접수', '등록', '환불', '보류'],
-          ...s.map(w => [w.label, w.newInquiries, w.newInquiriesEstimated, w.activeCustomers, w.activities, w.no_answer, w.recontact, w.recontactDue, w.visit_booked, w.visited, w.applied, w.registered, w.refunded, w.hold])]), `주차별_${date}.csv`, 'text/csv');
+        const s = periodSeries(ctx, unit, date, unit === 'day' ? 31 : 12);
+        return file(toCsv([[{ day: '날짜', week: '주차', month: '월' }[unit], '신규문의', '신규(추정)', '상담고객', '상담기록', '부재', '재컨택', '재컨택예정', '방문예약', '방문', '접수', '등록', '환불', '보류'],
+          ...s.map(w => [w.label, w.newInquiries, w.newInquiriesEstimated, w.activeCustomers, w.activities, w.no_answer, w.recontact, w.recontactDue, w.visit_booked, w.visited, w.applied, w.registered, w.refunded, w.hold])]), `${UNIT_WORDS[unit].name}_${date}.csv`, 'text/csv');
       }
       case 'cumulative-csv': {
         const c = cumulative(ctx);

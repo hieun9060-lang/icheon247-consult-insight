@@ -74,8 +74,8 @@ export interface IntentWeek {
 }
 
 /** 해당 기간 상담 기록에서 의도 유형별 고객 수와 실제 표현. 고객 질문·메모·재컨택 내용 모두 대상(상담원 안내 문장은 제외) */
-export function intentsInRange(ctx: Ctx, from: string, to: string, guides: { concept: string; question: string; answer: string; checks?: string | null }[] = []): IntentWeek[] {
-  const prevFrom = shift(from, -7), prevTo = shift(to, -7);
+export function intentsInRange(ctx: Ctx, from: string, to: string, guides: { concept: string; question: string; answer: string; checks?: string | null }[] = [], prevRange?: { from: string; to: string }): IntentWeek[] {
+  const prevFrom = prevRange?.from ?? shift(from, -7), prevTo = prevRange?.to ?? shift(to, -7);
   const count = (f: string, t: string) => {
     const m = new Map<string, { cs: Set<number>; ph: Map<string, number> }>();
     for (const a of ctx.activities) {

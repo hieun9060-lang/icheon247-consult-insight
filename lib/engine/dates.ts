@@ -55,3 +55,43 @@ export function parseDate(raw: string, ref: string): { date: string; inferred: b
   if (m) { const r = inferYear(+m[1], +m[2], ref); if (r) return { date: r.date, inferred: true, future: r.future }; }
   return null;
 }
+
+// ---------- 기간 단위(일·주·월) ----------
+export type Unit = 'day' | 'week' | 'month';
+export const UNITS: Unit[] = ['day', 'week', 'month'];
+export const asUnit = (v: unknown): Unit => (v === 'day' || v === 'month' ? v : 'week');
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+const monthStart = (s: string) => `${s.slice(0, 7)}-01`;
+const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+export function periodStart(u: Unit, s: string) { return u === 'day' ? s : u === 'week' ? weekStart(s) : monthStart(s); }
+export function periodEnd(u: Unit, start: string) {
+  if (u === 'day') return start;
+  if (u === 'week') return addDays(start, 6);
+  return iso(+start.slice(0, 4), +start.slice(5, 7), lastDay(+start.slice(0, 4), +start.slice(5, 7)));
+}
+/** 기간 시작일을 n 단위만큼 이동 */
+export function shiftPeriod(u: Unit, start: string, n: number) {
+  if (u === 'day') return addDays(start, n);
+  if (u === 'week') return addDays(start, 7 * n);
+  const y = +start.slice(0, 4), m = +start.slice(5, 7) - 1 + n;
+  return iso(y + Math.floor(m / 12), ((m % 12) + 12) % 12 + 1, 1);
+}
+export function periodLabel(u: Unit, start: string) {
+  if (u === 'week') return weekLabel(start);
+  if (u === 'month') return `${start.slice(0, 4)}년 ${+start.slice(5, 7)}월`;
+  return `${+start.slice(5, 7)}/${+start.slice(8, 10)}(${DOW[new Date(toUTC(start)).getUTCDay()]})`;
+}
+/** 화면·보고서 문구 */
+export const UNIT_WORDS: Record<Unit, { name: string; cur: string; prev: string; prevShort: string; next: string; avgN: number; avg: string; recent: string; before: string; series: number; seriesTitle: string; reportTitle: string }> = {
+  day: { name: '일별', cur: '이날', prev: '전날', prevShort: '전날', next: '다음 날', avgN: 7, avg: '직전 7일 평균', recent: '최근 7일', before: '그 전 7일', series: 14, seriesTitle: '최근 14일', reportTitle: '일일 보고' },
+  week: { name: '주별', cur: '이번 주', prev: '지난주', prevShort: '지난주', next: '다음 주', avgN: 4, avg: '직전 4주 평균', recent: '최근 4주', before: '그 전 4주', series: 8, seriesTitle: '최근 8주', reportTitle: '주간 보고' },
+  month: { name: '월별', cur: '이번 달', prev: '지난달', prevShort: '지난달', next: '다음 달', avgN: 3, avg: '직전 3개월 평균', recent: '최근 3개월', before: '그 전 3개월', series: 6, seriesTitle: '최근 6개월', reportTitle: '월간 보고' },
+};
+/** 차트 축용 짧은 이름 */
+export function periodShort(u: Unit, start: string) {
+  if (u === 'month') return `${+start.slice(5, 7)}월`;
+  if (u === 'day') return `${+start.slice(5, 7)}/${+start.slice(8, 10)}`;
+  return weekLabel(start);
+}
+/** 받침에 따라 '와/과' */
+export const wa = (word: string) => { const c = word.charCodeAt(word.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? '과' : '와'; };
