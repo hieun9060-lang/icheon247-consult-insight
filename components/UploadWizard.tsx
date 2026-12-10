@@ -6,12 +6,13 @@ type Preview = { rows: number; width: number; method: string; mapping: FieldKey[
   sample: { firstInquiryDate: string | null; estimated: boolean; status: string; activities: { date: string | null; type: string; staff: string; segments: { text: string; role: string }[] }[] } | null; dates: { future: number; undated: number } };
 type Report = { uploadId: number; rowsRead: number; rowsSkipped: number; customersNew: number; customersUpdated: number; duplicateRowsMerged: number; activitiesInserted: number; activitiesDuplicate: number;
   statusChanges: number; dncBlocked: number; dncNew: number; piiColumnsDropped: string[]; ignoredColumns: number; maskedInText: number; warnings: { row: number; msg: string }[];
-  verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] } };
+  verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] }; programName?: string; programMovesIn?: number; programMovesBack?: number };
 const ROLE: Record<string, string> = { question: '고객 질문', guidance: '상담원 안내', event: '이벤트', note: '메모' };
 const TYPE: Record<string, string> = { inquiry: '최초 문의', note: '상담', no_answer: '부재', visit_booked: '방문 예약', visited: '방문 완료', applied: '접수', registered: '등록', refunded: '환불', hold: '보류', recontact: '재컨택', dnc: '재컨택 금지', other: '기타' };
 const METHOD: Record<string, string> = { master: '학원 마스터 상담 시트 열 이름으로 인식', preset: '이천247 상담일지(21열) 형식으로 인식', header: '첫 행 제목으로 인식', content: '내용 패턴으로 추정', manual: '직접 지정' };
 
-export function UploadWizard({ today }: { today: string }) {
+export function UploadWizard({ today, programs, defaultProgram }: { today: string; programs: { id: number; name: string }[]; defaultProgram: number | null }) {
+  const [prog, setProg] = useState<number>(defaultProgram ?? 0);
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState('');
   const [ref, setRef] = useState(today);
@@ -24,7 +25,7 @@ export function UploadWizard({ today }: { today: string }) {
   const send = async (mode: 'preview' | 'commit', m?: FieldKey[]) => {
     setBusy(true); setErr('');
     const fd = new FormData();
-    fd.set('mode', mode); fd.set('ref', ref);
+    fd.set('mode', mode); fd.set('ref', ref); fd.set('program', String(prog));
     if (file) fd.set('file', file); else fd.set('text', text);
     if (m) fd.set('mapping', JSON.stringify(m));
     try {
@@ -41,6 +42,8 @@ export function UploadWizard({ today }: { today: string }) {
       {!pv && !rep && (
         <div className="card grid">
           <h2>1. 자료 넣기</h2>
+          <label className="f">모집반 (필수 — 이 파일이 어느 반 상담 시트인지)<select value={prog} onChange={e => setProg(Number(e.target.value))} required>
+            <option value={0}>— 모집반 선택 —</option>{programs.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
           <div className="row">
             <label className="f">파일 (XLSX · CSV · TSV, 4MB 이하)<input type="file" accept=".xlsx,.csv,.tsv,.txt" onChange={e => { setFile(e.target.files?.[0] ?? null); }} /></label>
             <label className="f">기준일 (연도 없는 “12/5” 날짜 해석 기준 — 보통 자료를 뽑은 날)<input type="date" value={ref} onChange={e => setRef(e.target.value)} /></label>
@@ -48,13 +51,13 @@ export function UploadWizard({ today }: { today: string }) {
           <label className="f">또는 엑셀에서 행을 복사해 그대로 붙여넣기 (제목 행 없어도 됨)
             <textarea rows={6} value={text} onChange={e => setText(e.target.value)} placeholder="상담일지 행을 붙여넣으세요" disabled={!!file} /></label>
           <p className="note">원본은 서버 메모리에서만 읽고 저장하지 않습니다. 이름·연락처·생년월일·학교는 저장 전에 제거되고, 연락처는 중복 고객 판별용 암호화 해시로만 남습니다.</p>
-          <div><button className="btn primary" disabled={busy || (!file && !text.trim())} onClick={() => send('preview')}>{busy ? '읽는 중…' : '미리보기'}</button></div>
+          <div><button className="btn primary" disabled={busy || !prog || (!file && !text.trim())} onClick={() => send('preview')}>{busy ? '읽는 중…' : '미리보기'}</button></div>
         </div>
       )}
       {err && <p className="alert err">{err}</p>}
       {pv && (
         <div className="card grid">
-          <div className="row"><h2 style={{ margin: 0 }}>2. 컬럼 매핑 확인</h2><span className="tag">{METHOD[pv.method] ?? pv.method}</span><span className="tag">{pv.rows}행 · {pv.width}열</span><div className="spacer" />
+          <div className="row"><h2 style={{ margin: 0 }}>2. 컬럼 매핑 확인</h2><span className="tag good">{programs.find(p => p.id === prog)?.name}</span><span className="tag">{METHOD[pv.method] ?? pv.method}</span><span className="tag">{pv.rows}행 · {pv.width}열</span><div className="spacer" />
             <button className="btn" onClick={() => setPv(null)}>처음으로</button></div>
           <p className="note">각 열이 무엇인지 확인하세요. <span className="pii">개인정보</span> 표시 열은 저장되지 않습니다. 모르는 열은 ‘사용 안 함’으로 두면 버려집니다. 미리보기 값은 가려진 상태입니다.</p>
           <div className="mapping"><table className="t"><thead><tr>{mapping.map((m, i) => (
@@ -83,12 +86,13 @@ export function UploadWizard({ today }: { today: string }) {
       )}
       {rep && (
         <div className="card grid">
-          <h2>업로드 결과 #{rep.uploadId}</h2>
+          <h2>업로드 결과 #{rep.uploadId} · {rep.programName}</h2>
           <p className={`alert ${rep.verification.ok ? 'ok' : 'err'}`}>{rep.verification.ok ? '계산 검증 통과' : '검증 불일치 — 관리자 확인 필요'}</p>
           <table className="t"><tbody>
             <tr><td>읽은 행 / 건너뛴 행</td><td className="n">{rep.rowsRead} / {rep.rowsSkipped}</td></tr>
             <tr><td>신규 고객 / 기존 고객 갱신 / 파일 내 중복 병합</td><td className="n">{rep.customersNew} / {rep.customersUpdated} / {rep.duplicateRowsMerged}</td></tr>
             <tr><td>새 상담 기록 / 이미 있던 기록(중복 제외)</td><td className="n">{rep.activitiesInserted} / {rep.activitiesDuplicate}</td></tr>
+            <tr><td>다른 반 시트에서 옮겨 온 고객 / 그중 다시 돌아온 고객(확인 필요)</td><td className="n">{rep.programMovesIn ?? 0} / {rep.programMovesBack ?? 0}</td></tr>
             <tr><td>상태 변경 / 신규 재컨택 금지 / 재컨택 금지 보호로 차단된 변경</td><td className="n">{rep.statusChanges} / {rep.dncNew} / {rep.dncBlocked}</td></tr>
             <tr><td>제거한 개인정보 열</td><td>{rep.piiColumnsDropped.join(', ') || '없음'} (+사용 안 함 {rep.ignoredColumns}열)</td></tr>
             <tr><td>본문에서 가린 개인정보</td><td className="n">{rep.maskedInText}곳</td></tr>

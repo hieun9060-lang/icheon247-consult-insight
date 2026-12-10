@@ -8,9 +8,12 @@ export interface Cust {
   id: number; pseudo: string; course?: string; recontactKind?: string; regType?: string; channel: string; track: string; gender: string; schoolType: string;
   firstInquiryDate: string | null; firstInquiryEstimated: boolean; lastActivityDate: string | null;
   currentStatus: ActType; currentStatusRaw: string; dnc: boolean; nextContactDate?: string | null; recontactRounds?: (string | null)[];
+  /** 모집반: 현재 반(행이 들어 있는 시트) · 처음 들어온 반 · 반별 화면에서 다른 반으로 옮겨 간/옮겨 온 경우의 반 이름 */
+  programId?: number | null; firstProgramId?: number | null; movedTo?: string; movedFrom?: string;
 }
-export interface Act { customerId: number; date: string | null; type: ActType; staff: string; source: string; text: string; segments: Segment[] }
-export interface Ctx { customers: Cust[]; activities: Act[]; concepts?: Concept[]; competitors?: string[] }
+export interface Act { customerId: number; date: string | null; type: ActType; staff: string; source: string; text: string; segments: Segment[]; programId?: number | null }
+export interface Move { customerId: number; from: number | null; to: number; date: string | null }
+export interface Ctx { customers: Cust[]; activities: Act[]; concepts?: Concept[]; competitors?: string[]; moves?: Move[] }
 
 export const MIN_N = 5; // 이보다 작으면 '표본 부족' 표시
 const UNKNOWN = '불명';
@@ -23,7 +26,8 @@ export interface WeekMetrics {
 
 function metricsFor(ctx: Ctx, from: string, to: string): WeekMetrics {
   const inRange = (d: string | null) => !!d && d >= from && d <= to;
-  const newC = ctx.customers.filter(c => inRange(c.firstInquiryDate));
+  // 다른 모집반에서 옮겨 온 고객은 이 반의 신규 문의로 세지 않는다(처음 반에서 이미 셈)
+  const newC = ctx.customers.filter(c => !c.movedFrom && inRange(c.firstInquiryDate));
   const acts = ctx.activities.filter(a => inRange(a.date));
   const m: WeekMetrics = {
     newInquiries: newC.length, newInquiriesEstimated: newC.filter(c => c.firstInquiryEstimated).length,
@@ -40,7 +44,7 @@ export function period(ctx: Ctx, unit: Unit, anyDate: string) {
   const ps = shiftPeriod(unit, ws, -1), pe = periodEnd(unit, ps);
   const cur = metricsFor(ctx, ws, we), prev = metricsFor(ctx, ps, pe);
   const delta = Object.fromEntries(Object.keys(cur).map(k => [k, (cur as unknown as Record<string, number>)[k] - (prev as unknown as Record<string, number>)[k]]));
-  const newC = ctx.customers.filter(c => c.firstInquiryDate && c.firstInquiryDate >= ws && c.firstInquiryDate <= we);
+  const newC = ctx.customers.filter(c => !c.movedFrom && c.firstInquiryDate && c.firstInquiryDate >= ws && c.firstInquiryDate <= we);
   const channels = countBy(newC.map(c => c.channel || UNKNOWN));
   const sub: Ctx = { ...ctx, activities: ctx.activities.filter(a => a.date && a.date >= ws && a.date <= we) };
   return { unit, weekStart: ws, weekEnd: we, prevStart: ps, prevEnd: pe, label: periodLabel(unit, ws), prevLabel: periodLabel(unit, ps), current: cur, previous: prev, delta, channels, insights: insights(sub), recontact: recontactAnalysis(ctx, ws, we) };
@@ -232,7 +236,7 @@ export function followUps(ctx: Ctx, today: string, staleDays = 7) {
   const rs = recontactStatus(ctx);
   const soon = addDays(today, 3);
   return ctx.customers
-    .filter(c => !c.dnc && c.currentStatus !== 'refunded' && (!reg.has(c.id) || (c.nextContactDate && c.nextContactDate <= soon)))
+    .filter(c => !c.dnc && !c.movedTo && c.currentStatus !== 'refunded' && (!reg.has(c.id) || (c.nextContactDate && c.nextContactDate <= soon)))
     .map(c => ({ ...c, idleDays: c.lastActivityDate ? dayDiff(today, c.lastActivityDate) : null,
       round: rs.get(c.id)?.rounds ?? 0, lastRecontact: rs.get(c.id)?.last ?? null,
       due: c.nextContactDate ? (c.nextContactDate < today ? 'overdue' : c.nextContactDate <= soon ? 'soon' : 'later') as 'overdue' | 'soon' | 'later' : null }))

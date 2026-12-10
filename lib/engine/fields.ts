@@ -21,7 +21,7 @@ export const FIELDS: FieldDef[] = [
   { key: 'birth', label: '생년월일', pii: true, hint: '저장 안 함' },
   { key: 'school', label: '학교명', pii: true, hint: '저장 안 함' },
   { key: 'customer_id', label: '고객번호(내부)', pii: false, hint: '해시로 변환해 중복 판별' },
-  { key: 'track', label: '계열·반', pii: false, hint: '문과/이과 또는 반' },
+  { key: 'track', label: '학급 반(입소생)', pii: false, hint: '입소생의 학급 반 이름 — 분석에는 쓰지 않음' },
   { key: 'gender', label: '성별', pii: false, hint: '남/여 (숙소 분석용)' },
   { key: 'school_type', label: '학력 구분', pii: false, hint: '재학/졸업/검정고시/N수' },
   { key: 'grade', label: '학년/수능 응시 횟수', pii: false, hint: '' },

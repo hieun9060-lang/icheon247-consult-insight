@@ -18,6 +18,8 @@ export interface ImportReport {
   piiColumnsDropped: string[]; ignoredColumns: number; maskedInText: number;
   warnings: { row: number; msg: string }[];
   verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] };
+  /** 모집반 */
+  programId?: number | null; programMovesIn?: number; programMovesBack?: number;
 }
 
 export function normalizeAll(rows: string[][], mapping: FieldKey[], ref: string) {
@@ -29,18 +31,18 @@ export function normalizeAll(rows: string[][], mapping: FieldKey[], ref: string)
 
 const n = (v: unknown) => Number(v ?? 0);
 
-export async function importRows(teamId: number, userId: number, rows: string[][], mapping: FieldKey[], ref: string, source: string): Promise<ImportReport> {
+export async function importRows(teamId: number, userId: number, rows: string[][], mapping: FieldKey[], ref: string, source: string, programId: number | null = null): Promise<ImportReport> {
   const { recs, skipped } = normalizeAll(rows, mapping, ref);
   const secret = requireSecret('HMAC_SECRET');
   return (await db()).tx(async d => {
-    const uploadId = await d.insert('INSERT INTO uploads (team_id, user_id, source, row_count, ref_date, mapping_json, created_at) VALUES (?,?,?,?,?,?,?)',
-      teamId, userId, source, rows.length, ref, JSON.stringify(mapping), now());
+    const uploadId = await d.insert('INSERT INTO uploads (team_id, user_id, source, row_count, ref_date, mapping_json, program_id, created_at) VALUES (?,?,?,?,?,?,?,?)',
+      teamId, userId, source, rows.length, ref, JSON.stringify(mapping), programId, now());
     const rep: ImportReport = {
       uploadId, rowsRead: rows.length, rowsSkipped: skipped, customersNew: 0, customersUpdated: 0, duplicateRowsMerged: 0,
       activitiesInserted: 0, activitiesDuplicate: 0, statusChanges: 0, dncBlocked: 0, dncNew: 0,
       piiColumnsDropped: [...new Set(mapping.filter(m => PII_FIELDS.has(m)).map(fieldLabel))],
       ignoredColumns: mapping.filter(m => m === 'ignore').length, maskedInText: 0, warnings: [],
-      verification: { ok: true, checks: [] },
+      verification: { ok: true, checks: [] }, programId, programMovesIn: 0, programMovesBack: 0,
     };
     // 왕복 횟수를 줄이려고 팀의 식별 해시·기존 활동 해시를 한 번에 읽는다
     const ident = new Map((await d.all<{ ident_hash: string; customer_id: number }>('SELECT ident_hash, customer_id FROM identifiers WHERE team_id = ?', teamId)).map(r => [r.ident_hash, n(r.customer_id)]));
@@ -56,9 +58,9 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       for (const k of r.identKeys) { cid = ident.get(k); if (cid) break; }
       if (!cid) {
         const pseudo = pseudoId(hmac(secret, `${teamId}:${r.identKeys[0]}`));
-        cid = await d.insert(`INSERT INTO customers (team_id, pseudo, course, track, gender, school_type, grade, channel, first_counselor, assignee, first_inquiry_date, first_inquiry_estimated, created_upload, updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, teamId, pseudo, r.course, r.track, r.gender, r.schoolType, r.grade, r.channel, r.firstCounselor, r.assignee,
-          r.firstInquiryDate, r.firstInquiryEstimated ? 1 : 0, uploadId, now());
+        cid = await d.insert(`INSERT INTO customers (team_id, pseudo, course, track, gender, school_type, grade, channel, first_counselor, assignee, first_inquiry_date, first_inquiry_estimated, created_upload, program_id, first_program_id, updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, teamId, pseudo, r.course, r.track, r.gender, r.schoolType, r.grade, r.channel, r.firstCounselor, r.assignee,
+          r.firstInquiryDate, r.firstInquiryEstimated ? 1 : 0, uploadId, programId, programId, now());
         rep.customersNew++;
       } else {
         if (seenThisUpload.has(cid)) rep.duplicateRowsMerged++; else if (!touched.has(cid)) rep.customersUpdated++;
@@ -71,6 +73,18 @@ export async function importRows(teamId: number, userId: number, rows: string[][
           first_inquiry_date = ?, first_inquiry_estimated = ? WHERE id = ? AND team_id = ?`,
           r.track, r.gender, r.schoolType, r.channel, r.firstCounselor, r.assignee, r.course,
           better ? r.firstInquiryDate : curD, better ? (r.firstInquiryEstimated ? 1 : 0) : (curEst ? 1 : 0), cid, teamId);
+      }
+      // 모집반: 고객 행이 지금 들어 있는 시트의 반이 '현재 반'. 다른 반 시트에서 옮겨 왔으면 이동 이력을 남긴다.
+      if (programId && !seenThisUpload.has(cid)) {
+        const pc = (await d.get<Row>('SELECT program_id, first_program_id FROM customers WHERE id = ?', cid))!;
+        const from = pc.program_id == null ? null : n(pc.program_id);
+        if (from && from !== programId) {
+          const back = await d.get<Row>('SELECT id FROM program_moves WHERE team_id = ? AND customer_id = ? AND from_program = ? AND to_program = ?', teamId, cid, programId, from);
+          await d.run('INSERT INTO program_moves (team_id, customer_id, from_program, to_program, at_date, upload_id, created_at) VALUES (?,?,?,?,?,?,?)', teamId, cid, from, programId, ref, uploadId, now());
+          rep.programMovesIn!++;
+          if (back) { rep.programMovesBack!++; rep.warnings.push({ row: r.rowIndex + 1, msg: '이전에 다른 반으로 옮겨 간 고객이 이 반 시트에 다시 있습니다 — 두 반 시트에 같은 행이 복사돼 있는지 확인하세요' }); }
+        }
+        await d.run('UPDATE customers SET program_id = ?, first_program_id = COALESCE(first_program_id, ?) WHERE id = ?', programId, programId, cid);
       }
       // 원본에서 다시 찾을 수 있도록 '업로드 번호 + 데이터 행 번호'만 남긴다(개인정보 아님)
       await d.run('UPDATE customers SET last_upload_id = ?, last_row = ? WHERE id = ?', uploadId, r.rowIndex + 1, cid);
@@ -191,13 +205,17 @@ export async function loadCtx(teamId: number): Promise<Ctx> {
     nextContactDate: (r.next_contact_date as string) ?? null,
     course: String(r.course ?? ''), recontactKind: String(r.recontact_kind ?? ''), regType: String(r.reg_type ?? ''),
     recontactRounds: [r.recontact1, r.recontact2, r.recontact3].map(v => (v as string) ?? null),
+    programId: r.program_id == null ? null : n(r.program_id), firstProgramId: r.first_program_id == null ? null : n(r.first_program_id),
   }));
-  const activities: Act[] = (await d.all<Row>('SELECT customer_id, date, type, staff, source, text, segments_json FROM activities WHERE team_id = ?', teamId)).map(r => ({
+  // 상담 기록의 반 = 그 기록이 처음 올라온 업로드의 반(행을 다른 반 시트로 옮겨도 바뀌지 않음)
+  const activities: Act[] = (await d.all<Row>('SELECT a.customer_id, a.date, a.type, a.staff, a.source, a.text, a.segments_json, u.program_id FROM activities a LEFT JOIN uploads u ON u.id = a.upload_id WHERE a.team_id = ?', teamId)).map(r => ({
     customerId: n(r.customer_id), date: (r.date as string) ?? null, type: r.type as ActType, staff: String(r.staff ?? ''), source: String(r.source),
-    text: String(r.text ?? ''), segments: JSON.parse(String(r.segments_json ?? '[]')),
+    text: String(r.text ?? ''), segments: JSON.parse(String(r.segments_json ?? '[]')), programId: r.program_id == null ? null : n(r.program_id),
   }));
+  const moves = (await d.all<Row>('SELECT customer_id, from_program, to_program, at_date FROM program_moves WHERE team_id = ? ORDER BY id', teamId)).map(r => ({
+    customerId: n(r.customer_id), from: r.from_program == null ? null : n(r.from_program), to: n(r.to_program), date: (r.at_date as string) ?? null }));
   const t = await d.get<Row>('SELECT competitors_json FROM teams WHERE id = ?', teamId);
-  return { customers, activities, competitors: t?.competitors_json ? JSON.parse(String(t.competitors_json)) : DEFAULT_COMPETITORS };
+  return { customers, activities, moves, competitors: t?.competitors_json ? JSON.parse(String(t.competitors_json)) : DEFAULT_COMPETITORS };
 }
 
 /** 업로드 1건 삭제: 해당 업로드로 생긴 활동 삭제, 활동이 남지 않은 고객 삭제(연락금지 고객은 보호 목록 유지) */
@@ -205,6 +223,10 @@ export async function deleteUpload(teamId: number, uploadId: number, userId: num
   return (await db()).tx(async d => {
     if (!await d.get('SELECT id FROM uploads WHERE id = ? AND team_id = ?', uploadId, teamId)) throw new Error('업로드를 찾을 수 없습니다');
     const affected = (await d.all<Row>('SELECT DISTINCT customer_id FROM activities WHERE team_id = ? AND upload_id = ?', teamId, uploadId)).map(r => n(r.customer_id));
+    // 이 업로드로 생긴 반 이동은 되돌린다(고객이 아직 그 반에 있을 때만)
+    for (const m of await d.all<Row>('SELECT customer_id, from_program, to_program FROM program_moves WHERE team_id = ? AND upload_id = ? ORDER BY id DESC', teamId, uploadId))
+      await d.run('UPDATE customers SET program_id = ? WHERE id = ? AND team_id = ? AND program_id = ?', m.from_program == null ? null : n(m.from_program), n(m.customer_id), teamId, n(m.to_program));
+    await d.run('DELETE FROM program_moves WHERE team_id = ? AND upload_id = ?', teamId, uploadId);
     const acts = await d.run('DELETE FROM activities WHERE team_id = ? AND upload_id = ?', teamId, uploadId);
     let removed = 0;
     for (const cid of affected) {

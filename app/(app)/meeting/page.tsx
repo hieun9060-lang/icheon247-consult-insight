@@ -1,10 +1,10 @@
 import { pageUser, pickDate } from '../../../lib/server/page';
 import { requireUser, can } from '../../../lib/server/auth';
 import { db, audit, now } from '../../../lib/server/db';
-import { loadCtx } from '../../../lib/server/store';
 import { weekly, followUps } from '../../../lib/engine/analyze';
 import { intentsInRange, INTENTS } from '../../../lib/engine/intents';
 import { listGuides, listActions, listMeetings } from '../../../lib/server/guides';
+import { loadScope, currentProgram } from '../../../lib/server/programs';
 import { todayKST } from '../../../lib/engine/dates';
 import { ACT_LABEL } from '../../../lib/engine/normalize';
 import { revalidatePath } from 'next/cache';
@@ -20,10 +20,20 @@ async function saveGuide(fd: FormData) {
   'use server'; const u = await requireUser('meeting');
   const concept = s(fd, 'concept', 60), q = s(fd, 'question', 300), a = s(fd, 'answer'), checks = s(fd, 'checks', 500);
   if (!concept || !q || !a) return;
+  // 반을 골라 둔 상태면 그 반 전용 문구, 전체면 공통 문구로 저장
+  const prog = s(fd, 'scope') === 'program' ? await currentProgram(u.teamId) : null;
   const d = await db();
-  await d.run('DELETE FROM guides WHERE team_id = ? AND concept = ?', u.teamId, concept);
-  await d.run('INSERT INTO guides (team_id, concept, question, answer, checks, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)', u.teamId, concept, q, a, checks, u.id, now());
-  await audit(u.teamId, u.id, 'guide_save', { concept }); revalidatePath('/meeting');
+  if (prog) await d.run('DELETE FROM guides WHERE team_id = ? AND concept = ? AND program_id = ?', u.teamId, concept, prog.id);
+  else await d.run('DELETE FROM guides WHERE team_id = ? AND concept = ? AND program_id IS NULL', u.teamId, concept);
+  await d.run('INSERT INTO guides (team_id, concept, question, answer, checks, program_id, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?)', u.teamId, concept, q, a, checks, prog?.id ?? null, u.id, now());
+  await audit(u.teamId, u.id, 'guide_save', { concept, program: prog?.name ?? '공통' }); revalidatePath('/meeting'); revalidatePath('/report');
+}
+async function dropProgramGuide(fd: FormData) {
+  'use server'; const u = await requireUser('meeting');
+  const prog = await currentProgram(u.teamId); const concept = s(fd, 'concept', 60);
+  if (!prog || !concept) return;
+  await (await db()).run('DELETE FROM guides WHERE team_id = ? AND concept = ? AND program_id = ?', u.teamId, concept, prog.id);
+  await audit(u.teamId, u.id, 'guide_drop_program', { concept, program: prog.name }); revalidatePath('/meeting'); revalidatePath('/report');
 }
 async function addAction(fd: FormData) {
   'use server'; const u = await requireUser('meeting');
@@ -41,9 +51,9 @@ async function setActionStatus(fd: FormData) {
 export default async function Meeting({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const u = await pageUser('meeting');
   const date = pickDate((await searchParams).week);
-  const ctx = await loadCtx(u.teamId);
+  const { ctx, program } = await loadScope(u.teamId);
   const w = weekly(ctx, date);
-  const guides = await listGuides(u.teamId), actions = await listActions(u.teamId), meetings = await listMeetings(u.teamId);
+  const guides = await listGuides(u.teamId, program?.id ?? null), actions = await listActions(u.teamId), meetings = await listMeetings(u.teamId);
   const fu = can(u.role, 'view_customers') ? followUps(ctx, todayKST()).slice(0, 25) : [];
   const intents = intentsInRange(ctx, w.weekStart, w.weekEnd, guides);
   const agenda = [
@@ -53,7 +63,7 @@ export default async function Meeting({ searchParams }: { searchParams: Promise<
   ].join('\n');
   return (
     <>
-      <div className="row"><div><h1>상담팀 회의 · 다음 상담 응대 가이드</h1><p className="sub">{w.label} 데이터로 회의 안건을 만들고, 답변 가이드와 실행과제를 기록합니다.</p></div><div className="spacer" /><WeekPicker value={date} path="/meeting" /></div>
+      <div className="row"><div><h1>상담팀 회의 · 다음 상담 응대 가이드{program ? ` — ${program.name}` : ""}</h1><p className="sub">{w.label} 데이터로 회의 안건을 만들고, 답변 가이드와 실행과제를 기록합니다.</p></div><div className="spacer" /><WeekPicker value={date} path="/meeting" /></div>
       <div className="grid g2">
         <div className="card"><h2>회의 기록 추가</h2>
           <form action={addMeeting} className="grid">
@@ -76,18 +86,20 @@ export default async function Meeting({ searchParams }: { searchParams: Promise<
           <p><a className="btn" href="/api/export?kind=actions-csv">실행과제 CSV</a></p></div>
       </div>
 
-      <div className="card section"><div className="row"><h2 style={{ margin: 0 }}>다음 주 상담팀 권장 응대 가이드</h2><div className="spacer" /><a className="btn" href={`/api/export?kind=guides-md&week=${w.weekStart}`}>가이드 내려받기</a></div>
-        <p className="note">{w.label} 상담 기록에서 많이 나온 고객 질문·고민 유형 순서입니다. 문구를 고쳐 저장하면 팀 확정 문구로 바뀌어 보고서 3번과 다음 주 가이드에 그대로 실립니다. [확인: …] 부분은 학원 운영 정보로 채워 주세요.</p>
+      <div className="card section"><div className="row"><h2 style={{ margin: 0 }}>다음 주 상담팀 권장 응대 가이드 — {program?.name ?? '전체'}</h2><div className="spacer" /><a className="btn" href={`/api/export?kind=guides-md&week=${w.weekStart}`}>가이드 내려받기</a></div>
+        <p className="note">{w.label} 상담 기록에서 많이 나온 고객 질문·고민 유형 순서입니다. 문구를 고쳐 저장하면 팀 확정 문구로 바뀌어 보고서 3번과 다음 주 가이드에 그대로 실립니다. {program ? `지금은 ${program.name}을 보고 있어 저장하면 이 반 전용 문구가 됩니다(다른 반에는 공통 문구가 그대로 쓰입니다). 수업료·개강일처럼 반마다 다른 내용만 전용 문구로 두세요.` : '지금은 전체를 보고 있어 저장하면 모든 반의 공통 문구가 됩니다. 반 전용 문구는 위쪽에서 모집반을 고른 뒤 저장하세요.'} [확인: …] 부분은 학원 운영 정보로 채워 주세요.</p>
         {!intents.length && <p className="note">이번 주 상담 기록에서 찾은 유형이 없습니다.</p>}
         <div className="grid g2">{intents.map((it, i) => (
           <form key={it.id} action={saveGuide} className="card grid" style={{ padding: 12 }}>
-            <div className="row"><b>Q{i + 1}. {it.label}</b><span className="tag">이번 주 {it.customers}명</span><span className="tag">지난주 {it.prevCustomers}명</span>{it.teamEdited ? <span className="tag good">팀 확정</span> : <span className="tag warn">기본 문구</span>}</div>
+            <div className="row"><b>Q{i + 1}. {it.label}</b><span className="tag">이번 주 {it.customers}명</span><span className="tag">지난주 {it.prevCustomers}명</span>{(() => { const g = guides.find(x => x.concept === `intent:${it.id}`); return !g ? <span className="tag warn">기본 문구</span> : g.program_id ? <span className="tag good">{program?.name} 전용 문구</span> : <span className="tag good">공통 문구</span>; })()}</div>
             {it.phrasings.length > 0 && <p className="ev">실제 표현: {it.phrasings.map(p => `“${p}”`).join(' · ')}</p>}
             <input type="hidden" name="concept" value={`intent:${it.id}`} />
+            <input type="hidden" name="scope" value={program ? 'program' : 'common'} />
             <label className="f">고객 질문<input name="question" defaultValue={it.question} /></label>
             <label className="f">권장 응대<textarea name="answer" rows={5} defaultValue={it.answer} /></label>
             <label className="f">추가 확인<input name="checks" defaultValue={it.checks} /></label>
-            <div><button className="btn">{it.teamEdited ? '수정 저장' : '팀 문구로 확정'}</button></div>
+            <div className="row"><button className="btn">{program ? `${program.name} 전용으로 저장` : (it.teamEdited ? '공통 문구 저장' : '공통 문구로 확정')}</button>
+              {program && guides.find(x => x.concept === `intent:${it.id}`)?.program_id ? <button className="btn" formAction={dropProgramGuide}>전용 문구 지우고 공통 문구 쓰기</button> : null}</div>
           </form>))}
         </div>
       </div>
@@ -96,12 +108,14 @@ export default async function Meeting({ searchParams }: { searchParams: Promise<
         <p className="note">여기서 확정한 문구는 이 앱의 비공개 데이터베이스에만 저장되고, 유형이 나온 주의 보고서와 가이드에 실립니다. 수강료·장학·일정처럼 바뀌는 정보는 바뀔 때마다 고쳐 주세요.</p>
         <div className="grid g2">{INTENTS.map(it => { const g = guides.find(x => x.concept === `intent:${it.id}`); return (
           <form key={it.id} action={saveGuide} className="card grid" style={{ padding: 12 }} data-intent={it.id}>
-            <div className="row"><b>{it.label}</b>{g ? <span className="tag good">팀 확정 · {g.updated_at}</span> : <span className="tag warn">기본 문구</span>}</div>
+            <div className="row"><b>{it.label}</b>{!g ? <span className="tag warn">기본 문구</span> : g.program_id ? <span className="tag good">{program?.name} 전용 · {g.updated_at}</span> : <span className="tag good">공통 · {g.updated_at}</span>}</div>
             <input type="hidden" name="concept" value={`intent:${it.id}`} />
+            <input type="hidden" name="scope" value={program ? 'program' : 'common'} />
             <label className="f">고객 질문<input name="question" defaultValue={g?.question ?? it.question} /></label>
             <label className="f">권장 응대<textarea name="answer" rows={5} defaultValue={g?.answer ?? it.answer} /></label>
             <label className="f">추가 확인<input name="checks" defaultValue={g?.checks ?? it.checks} /></label>
-            <div><button className="btn">{g ? '수정 저장' : '팀 문구로 확정'}</button></div>
+            <div className="row"><button className="btn">{program ? `${program.name} 전용으로 저장` : (g ? '공통 문구 저장' : '공통 문구로 확정')}</button>
+              {program && g?.program_id ? <button className="btn" formAction={dropProgramGuide}>전용 문구 지우고 공통 문구 쓰기</button> : null}</div>
           </form>); })}</div>
       </details>
 

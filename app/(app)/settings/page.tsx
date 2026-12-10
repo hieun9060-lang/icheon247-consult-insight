@@ -1,6 +1,6 @@
 import { pageUser } from '../../../lib/server/page';
 import { requireUser, createUser, ROLE_LABEL, Role, hashPassword } from '../../../lib/server/auth';
-import { db, audit } from '../../../lib/server/db';
+import { db, audit, now } from '../../../lib/server/db';
 import { purgeExpired, deleteAllTeamData } from '../../../lib/server/store';
 import { externalAiStatus } from '../../../lib/server/ai';
 import { DEFAULT_COMPETITORS } from '../../../lib/engine/lexicon';
@@ -8,6 +8,22 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import { randomBytes } from 'node:crypto';
+import { listPrograms } from '../../../lib/server/programs';
+
+async function saveProgram(fd: FormData) {
+  'use server'; const u = await requireUser('manage_team');
+  const name = String(fd.get('name') ?? '').trim().slice(0, 40); const id = Number(fd.get('id') ?? 0);
+  const d = await db();
+  if (id) {
+    const active = String(fd.get('active') ?? '1') === '1' ? 1 : 0;
+    if (name) await d.run('UPDATE programs SET name = ?, active = ? WHERE id = ? AND team_id = ?', name, active, id, u.teamId);
+    else await d.run('UPDATE programs SET active = ? WHERE id = ? AND team_id = ?', active, id, u.teamId);
+  } else if (name) {
+    const max = Number((await d.get<{ m: number }>('SELECT MAX(sort) AS m FROM programs WHERE team_id = ?', u.teamId))?.m ?? 0);
+    await d.run('INSERT INTO programs (team_id, name, sort, active, created_at) VALUES (?,?,?,?,?)', u.teamId, name, max + 1, 1, now());
+  }
+  await audit(u.teamId, u.id, 'program_save', { id, name }); revalidatePath('/settings');
+}
 
 const back = (m: string, ok = false) => redirect(`/settings?${ok ? 'ok' : 'e'}=${encodeURIComponent(m)}`);
 // 임시 비밀번호는 주소(URL)에 넣지 않는다(방문 기록·서버 로그에 남음). 1분짜리 httpOnly 쿠키로 이 화면에만 한 번 전달
@@ -58,6 +74,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
   const users = await (await db()).all('SELECT id, email, name, role, active, created_at FROM users WHERE team_id = ? ORDER BY id', u.teamId) as Record<string, string | number>[];
   const t = await (await db()).get('SELECT * FROM teams WHERE id = ?', u.teamId) as Record<string, string | number | null>;
   const ai = await externalAiStatus(u.teamId);
+  const programsAll = await listPrograms(u.teamId, true);
   const comps: string[] = t.competitors_json ? JSON.parse(String(t.competitors_json)) : DEFAULT_COMPETITORS;
   return (
     <>
@@ -77,6 +94,16 @@ export default async function Settings({ searchParams }: { searchParams: Promise
         <form action={addMember} className="row section"><input name="name" placeholder="이름" required /><input name="email" type="email" placeholder="이메일" required />
           <select name="role">{Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select><button className="btn primary">팀원 추가</button></form>
         <p className="note">관리자: 전체 · 원장: 대시보드·보고서·회의(근거 문장 포함, 고객 목록 제외) · 상담팀: 업로드·고객 상태·회의 · 열람자: 집계 수치만. 재컨택 금지 해제와 데이터 삭제는 관리자만.</p>
+      </div>
+      <div className="card section"><h2>모집반</h2>
+        <p className="note">상담 시트가 반별로 나뉘어 있어 업로드할 때 반을 고릅니다. 이름을 바꿔도 기존 자료는 그대로 그 반에 남습니다. 모집이 끝난 반은 ‘숨기기’하면 선택 목록에서 빠지고 자료는 보존됩니다.</p>
+        <table className="t"><thead><tr><th>모집반</th><th>상태</th><th></th></tr></thead><tbody>
+          {programsAll.map(p => <tr key={p.id}><td>
+            <form action={saveProgram} className="row"><input type="hidden" name="id" value={p.id} /><input type="hidden" name="active" value={p.active ? '1' : '0'} /><input name="name" defaultValue={p.name} maxLength={40} /><button className="btn">이름 저장</button></form></td>
+            <td>{p.active ? <span className="tag good">사용 중</span> : <span className="tag">숨김</span>}</td>
+            <td><form action={saveProgram}><input type="hidden" name="id" value={p.id} /><input type="hidden" name="active" value={p.active ? '0' : '1'} /><button className="btn">{p.active ? '숨기기' : '다시 사용'}</button></form></td></tr>)}
+        </tbody></table>
+        <form action={saveProgram} className="row section"><input name="name" placeholder="새 모집반 이름 (예: 반수반)" maxLength={40} required /><button className="btn">모집반 추가</button></form>
       </div>
       <form action={saveTeam} className="card section grid"><h2>분석·보존 설정</h2>
         <label className="f">보존기간(일) — 마지막 활동 후 이 기간이 지나면 삭제 대상<input type="number" name="retention" min={30} max={3650} defaultValue={Number(t.retention_days)} style={{ width: 120 }} /></label>

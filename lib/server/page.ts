@@ -22,4 +22,4 @@ export function pickPeriod(sp: Record<string, string | string[] | undefined>) {
   return { unit: asUnit(one(sp.unit)), date: pickDate(one(sp.date) ?? one(sp.week)) };
 }
 /** 보고서 팀 코멘트 저장 키: 주는 주 시작일 그대로(기존 자료 호환), 일·월은 접두어로 구분 */
-export const noteKey = (unit: Unit, start: string) => (unit === 'week' ? start : `${unit === 'day' ? 'D' : 'M'}:${start}`);
+export const noteKey = (unit: Unit, start: string, programId: number | null = null) => `${programId ? `P${programId}|` : ''}${unit === 'week' ? start : `${unit === 'day' ? 'D' : 'M'}:${start}`}`;

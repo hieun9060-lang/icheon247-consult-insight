@@ -41,7 +41,8 @@ export function weekQuestions(ctx: Ctx, from: string, to: string, perTopic = 3) 
   return { topics, unclassified: pick(unclassified) };
 }
 
-export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [], withEvidence = true, notes: ReportNotes = {}, actions: ActionRow[] = [], today?: string, unit: Unit = 'week') {
+export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [], withEvidence = true, notes: ReportNotes = {}, actions: ActionRow[] = [], today?: string, unit: Unit = 'week',
+  extra: { scopeName?: string; programRows?: { name: string; m: { newInquiries: number; activeCustomers: number; visit_booked: number; visited: number; registered: number; recontact: number }; moves: { out: number; outRegistered: number; in: number }; topQuestions: string[] }[] } = {}) {
   const W = UNIT_WORDS[unit];
   const w = period(ctx, unit, anyDate);
   const c = cumulative(ctx);
@@ -67,7 +68,7 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   if (noGuide.length) issues.push({ title: '자주 나온 질문·고민 중 팀 확정 응대 문구가 없는 것', detail: noGuide.map(it => `${it.label}(${it.customers}명)`).join(', '), action: '상담팀 회의에서 3번 권장 응대 문구를 검토·확정해 상담원 간 안내 내용을 통일' });
   if (cur.activeCustomers >= 5 && cur.no_answer / cur.activeCustomers >= 0.3) issues.push({ title: '부재 비율이 높음', detail: `${W.cur} 상담 고객 ${cur.activeCustomers}명 중 부재 ${cur.no_answer}명(${pct(cur.no_answer, cur.activeCustomers)}%)`,
     action: '통화 시간대를 오후·저녁으로 분산하고, 부재 시 문자(방문 예약 링크) 후속 안내' });
-  const coh = (() => { const ids = new Set(ctx.customers.filter(x => x.firstInquiryDate && x.firstInquiryDate >= recentFrom && x.firstInquiryDate <= w.weekEnd).map(x => x.id)); const v = new Set(ctx.activities.filter(a => ids.has(a.customerId) && (a.type === 'visit_booked' || a.type === 'visited')).map(a => a.customerId)); return { n: ids.size, v: v.size }; })();
+  const coh = (() => { const ids = new Set(ctx.customers.filter(x => !x.movedFrom && x.firstInquiryDate && x.firstInquiryDate >= recentFrom && x.firstInquiryDate <= w.weekEnd).map(x => x.id)); const v = new Set(ctx.activities.filter(a => ids.has(a.customerId) && (a.type === 'visit_booked' || a.type === 'visited')).map(a => a.customerId)); return { n: ids.size, v: v.size }; })();
   if (coh.n >= 10 && coh.v / coh.n < 0.25) issues.push({ title: '문의 대비 방문 전환이 낮음', detail: `${W.recent} 신규 문의 ${coh.n}명 중 방문(예약 포함) ${coh.v}명(${pct(coh.v, coh.n)}%)`,
     action: '첫 상담 마무리에서 방문상담 날짜를 바로 잡도록 스크립트 보강, 방문 예약자 대상 전일 확인 연락' });
   const rcTa = w.recontact.outcomes.find(o => o.key === '타학원')?.n ?? 0;
@@ -84,9 +85,16 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   if (c.unknownChannel / Math.max(1, c.customers) > 0.3) issues.push({ title: '데이터 품질: 상담 구분 미기재', detail: `전체 ${c.customers}명 중 ${c.unknownChannel}명`, action: '상담 시트 상담 구분(전화·방문·온라인) 칸 필수 입력' });
 
   const L: string[] = [];
-  L.push(`# 이투스247 이천기숙학원 상담 ${W.reportTitle}`, '');
+  L.push(`# 이투스247 이천기숙학원 상담 ${W.reportTitle}${extra.scopeName ? ` — ${extra.scopeName}` : ''}`, '');
   L.push(`- 대상 기간: **${w.label}** · 비교: ${W.prev}(${w.prevLabel}), ${W.avg}`);
   L.push(`- 자료 범위: ${c.range.from ?? '불명'} ~ ${c.range.to ?? '불명'} · 누적 고객 ${c.customers}명`, '');
+
+  // 전체 보고서: 모집반별 요약
+  if (extra.programRows?.length) {
+    L.push(`## 모집반별 요약 (${W.cur})`, '', '| 모집반 | 신규 문의 | 상담한 고객 | 방문 예약 | 방문 완료 | 등록 | 재컨택 | 다른 반으로 이동 | 다른 반에서 이동 | 많이 물은 주제 |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|---|');
+    for (const r of extra.programRows) L.push(`| ${r.name} | ${r.m.newInquiries} | ${r.m.activeCustomers} | ${r.m.visit_booked} | ${r.m.visited} | ${r.m.registered} | ${r.m.recontact} | ${r.moves.out}${r.moves.outRegistered ? `(등록 ${r.moves.outRegistered})` : ''} | ${r.moves.in} | ${r.topQuestions.join(', ') || '-'} |`);
+    L.push('', '> 반별 숫자는 그 반 시트로 올린 기록 기준입니다. 두 반에 기록이 있는 고객은 반마다 세므로 반별 합계가 아래 전체 숫자보다 클 수 있습니다.', '');
+  }
 
   // 1. 주요 실적
   L.push('## 1. 주요 실적', '');
@@ -96,7 +104,7 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   L.push('');
   // 전환율은 같은 고객 집단(최초 문의 시점 기준)으로 계산 — 주 단위 건수끼리 나누면 100%를 넘을 수 있음
   const cohort = (from: string, to: string) => {
-    const ids = new Set(ctx.customers.filter(x => x.firstInquiryDate && x.firstInquiryDate >= from && x.firstInquiryDate <= to).map(x => x.id));
+    const ids = new Set(ctx.customers.filter(x => !x.movedFrom && x.firstInquiryDate && x.firstInquiryDate >= from && x.firstInquiryDate <= to).map(x => x.id));
     const had = (t: string) => new Set(ctx.activities.filter(a => ids.has(a.customerId) && a.type === t).map(a => a.customerId));
     const v = new Set([...had('visit_booked'), ...had('visited')]);
     return { n: ids.size, visit: v.size, reg: had('registered').size };

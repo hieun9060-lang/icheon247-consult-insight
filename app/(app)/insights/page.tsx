@@ -1,6 +1,6 @@
 import { pageUser, pickDate } from '../../../lib/server/page';
 import { asUnit, periodStart, periodEnd, periodLabel, UNIT_WORDS, todayKST } from '../../../lib/engine/dates';
-import { loadCtx } from '../../../lib/server/store';
+import { loadScope } from '../../../lib/server/programs';
 import { insights } from '../../../lib/engine/analyze';
 import { BarList } from '../../../components/Charts';
 import { Evidence, RateCell, PeriodPicker } from '../../../components/Ui';
@@ -16,13 +16,13 @@ export default async function Insights({ searchParams }: { searchParams: Promise
   const from = unit ? pstart : /^\d{4}-\d{2}-\d{2}$/.test(sp.from ?? '') ? sp.from : '';
   const to = unit ? periodEnd(unit, pstart) : /^\d{4}-\d{2}-\d{2}$/.test(sp.to ?? '') ? sp.to : '';
   const today = todayKST();
-  const ctx = await loadCtx(u.teamId);
+  const { ctx, program } = await loadScope(u.teamId);
   const sub = { ...ctx, activities: ctx.activities.filter(a => (!from || (a.date && a.date >= from)) && (!to || (a.date && a.date <= to))) };
   const ins = insights(sub);
   const ai = await externalAiStatus(u.teamId);
   return (
     <>
-      <h1>인사이트 분석</h1>
+      <h1>{program ? `${program.name} 인사이트 분석` : '인사이트 분석(전체)'}</h1>
       <p className="sub">소비자 직접 질문과 상담원 안내를 분리해 의미 묶음으로 집계 · 모든 수치에 표본 수 표시 · 근거 문장은 개인정보 마스킹</p>
       <div className="card noprint" style={{ padding: 12 }}>
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>

@@ -5,6 +5,7 @@ import { autoMap, previewRows } from '../../../lib/engine/mapping';
 import { FIELDS, FieldKey } from '../../../lib/engine/fields';
 import { importRows, normalizeAll } from '../../../lib/server/store';
 import { todayKST } from '../../../lib/engine/dates';
+import { listPrograms } from '../../../lib/server/programs';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -19,6 +20,9 @@ export async function POST(req: Request) {
     const fd = await req.formData();
     const mode = String(fd.get('mode') ?? 'preview');
     const ref = /^\d{4}-\d{2}-\d{2}$/.test(String(fd.get('ref') ?? '')) ? String(fd.get('ref')) : todayKST();
+    const programId = Number(fd.get('program') ?? 0);
+    const prog = (await listPrograms(u.teamId)).find(p => p.id === programId);
+    if (!prog) throw new HttpError(400, '모집반을 선택하세요(이 파일이 어느 반 상담 시트인지)');
     const file = fd.get('file');
     const text = fd.get('text');
     let table;
@@ -43,8 +47,8 @@ export async function POST(req: Request) {
     if (mode === 'commit') {
       if (!mapping.some(m => m === 'student_phone' || m === 'parent_phone' || m === 'customer_id' || m === 'student_name'))
         throw new HttpError(400, '중복 고객 판별을 위해 연락처·고객번호·이름 중 하나는 매핑해야 합니다');
-      const rep = await importRows(u.teamId, u.id, table.rows, mapping, ref, table.source);
-      return NextResponse.json({ ok: true, report: rep });
+      const rep = await importRows(u.teamId, u.id, table.rows, mapping, ref, table.source, prog.id);
+      return NextResponse.json({ ok: true, report: { ...rep, programName: prog.name } });
     }
     // 미리보기: 마스킹된 값 + 정규화 결과 요약만 반환
     const { recs, skipped } = normalizeAll(table.rows, mapping, ref);
@@ -55,7 +59,7 @@ export async function POST(req: Request) {
       activities: recs[0].activities.map(a => ({ date: a.date, type: a.type, staff: a.staff, segments: a.segments })),
     } : null;
     return NextResponse.json({
-      ok: true, source: table.source, hasHeader: !!table.header, header: table.header, rows: table.rows.length, width: mapping.length,
+      ok: true, programName: prog.name, source: table.source, hasHeader: !!table.header, header: table.header, rows: table.rows.length, width: mapping.length,
       method, mapping, preview: previewRows(table.rows, mapping, 5), skipped, warnings: warnCount, sample,
       dates: { future: recs.flatMap(r => r.activities).filter(a => a.future).length, undated: recs.flatMap(r => r.activities).filter(a => !a.date).length },
     });

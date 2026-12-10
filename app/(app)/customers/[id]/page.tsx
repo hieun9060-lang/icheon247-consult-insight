@@ -4,6 +4,7 @@ import { db, audit } from '../../../../lib/server/db';
 import { setStatusManual, clearDnc, statusHistory } from '../../../../lib/server/store';
 import { ACT_LABEL, ActType, statusType } from '../../../../lib/engine/normalize';
 import { todayKST } from '../../../../lib/engine/dates';
+import { listPrograms } from '../../../../lib/server/programs';
 import { revalidatePath } from 'next/cache';
 import { redirect, notFound } from 'next/navigation';
 
@@ -29,7 +30,10 @@ export default async function CustomerDetail({ params, searchParams }: { params:
   const id = Number((await params).id); const { e } = await searchParams;
   const c = await (await db()).get('SELECT * FROM customers WHERE id = ? AND team_id = ?', id, u.teamId) as Record<string, string | number | null> | undefined;
   if (!c) notFound();
-  const acts = await (await db()).all('SELECT date, type, staff, source, text, segments_json, upload_id FROM activities WHERE customer_id = ? AND team_id = ? ORDER BY date IS NULL, date, id', id, u.teamId) as Record<string, string | number | null>[];
+  const acts = await (await db()).all('SELECT a.date, a.type, a.staff, a.source, a.text, a.segments_json, a.upload_id, up.program_id FROM activities a LEFT JOIN uploads up ON up.id = a.upload_id WHERE a.customer_id = ? AND a.team_id = ? ORDER BY a.date IS NULL, a.date, a.id', id, u.teamId) as Record<string, string | number | null>[];
+  const names = new Map((await listPrograms(u.teamId, true)).map(p => [p.id, p.name]));
+  const pn = (v: unknown) => (v == null ? '반 미지정' : names.get(Number(v)) ?? '숨긴 반');
+  const moves = await (await db()).all('SELECT from_program, to_program, at_date, upload_id FROM program_moves WHERE customer_id = ? AND team_id = ? ORDER BY id', id, u.teamId) as Record<string, string | number | null>[];
   const hist = await statusHistory(u.teamId, id);
   return (
     <>
@@ -39,9 +43,12 @@ export default async function CustomerDetail({ params, searchParams }: { params:
       {c.dnc ? <p className="alert">이 고객은 재컨택 금지 상태입니다. 업로드로 상태가 바뀌어도 자동 해제되지 않고, 다음 상담 대상·내보내기에서 제외됩니다.</p> : null}
       <div className="grid g2">
         <div className="card"><h2>상담 기록 (활동일 순)</h2>
-          {acts.map((a, i) => <div key={i} className="ev" style={{ marginBottom: 8 }}><b>{a.date ?? '날짜 불명'}</b> · {a.staff || '—'} · <span className="tag">{ACT_LABEL[a.type as ActType]}</span> <span className="note">업로드#{a.upload_id}</span>
+          {acts.map((a, i) => <div key={i} className="ev" style={{ marginBottom: 8 }}><b>{a.date ?? '날짜 불명'}</b> · {a.staff || '—'} · <span className="tag">{ACT_LABEL[a.type as ActType]}</span> <span className="tag">{pn(a.program_id)}</span> <span className="note">업로드#{a.upload_id}</span>
             <div>{(JSON.parse(String(a.segments_json ?? '[]')) as { text: string; role: string }[]).map((s, j) => <div key={j}><span className="note">{ROLE[s.role]}</span> {s.text}</div>)}</div></div>)}</div>
         <div className="grid">
+          <div className="card"><h2>모집반</h2><p>현재 반: <b>{pn(c.program_id)}</b>{c.first_program_id && c.first_program_id !== c.program_id ? <> · 처음 반: {pn(c.first_program_id)}</> : null}</p>
+            {moves.length ? <table className="t"><thead><tr><th>확인일</th><th>이동</th><th>업로드</th></tr></thead><tbody>{moves.map((m, i) => <tr key={i}><td>{String(m.at_date ?? '')}</td><td>{pn(m.from_program)} → {pn(m.to_program)}</td><td className="note">#{m.upload_id}</td></tr>)}</tbody></table> : <p className="note">반 이동 기록 없음</p>}
+            <p className="note">확인일은 다른 반 시트에서 이 고객 행이 처음 올라온 업로드의 기준일입니다.</p></div>
           <div className="card"><h2>상태 변경 이력</h2>
             <table className="t"><thead><tr><th>일자</th><th>변경</th><th>주체</th><th>사유</th></tr></thead>
               <tbody>{hist.map((h, i) => <tr key={i}><td>{String(h.at_date ?? '')}</td><td>{ACT_LABEL[h.from_status as ActType] ?? String(h.from_status)} → {String(h.raw ?? h.to_status)} {h.blocked ? <span className="tag bad">차단됨</span> : null}</td><td className="note">{String(h.changed_by)}</td><td className="note">{String(h.reason ?? '')}</td></tr>)}</tbody></table></div>

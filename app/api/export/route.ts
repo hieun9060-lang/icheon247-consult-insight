@@ -1,5 +1,6 @@
 import { requireUser, HttpError } from '../../../lib/server/auth';
-import { loadCtx } from '../../../lib/server/store';
+import { loadScope } from '../../../lib/server/programs';
+import { programCompare } from '../../../lib/engine/programs';
 import { directorReport, toCsv, mdToHtml, fmtRate } from '../../../lib/engine/report';
 import { periodSeries, cumulative, followUps } from '../../../lib/engine/analyze';
 import { listGuides, listActions, getReportNotes } from '../../../lib/server/guides';
@@ -21,33 +22,35 @@ export async function GET(req: Request) {
     const unit = asUnit(url.searchParams.get('unit'));
     const date = wk && /^\d{4}-\d{2}-\d{2}$/.test(wk) ? wk : todayKST();
     const u = await requireUser(kind === 'followups-csv' ? 'view_customers' : 'export');
-    const ctx = await loadCtx(u.teamId);
+    const { ctx, full, program, programs } = await loadScope(u.teamId);
+    const pid = program?.id ?? null, pname = program?.name ?? '전체';
     audit(u.teamId, u.id, 'export', { kind, date });
     switch (kind) {
       case 'report-md': case 'report-html': {
         const acts = (await listActions(u.teamId)).map(a => ({ title: String(a.title), owner: a.owner as string, due: a.due as string, status: String(a.status) }));
-        const md = directorReport(ctx, date, await listGuides(u.teamId), true, await getReportNotes(u.teamId, noteKey(unit, periodStart(unit, date))), acts, todayKST(), unit).markdown;
-        return kind === 'report-md' ? file(md, `보고서_${UNIT_WORDS[unit].name}_${date}.md`, 'text/markdown') : file(mdToHtml(md, `보고서 ${date}`), `보고서_${UNIT_WORDS[unit].name}_${date}.html`, 'text/html');
+        const md = directorReport(ctx, date, await listGuides(u.teamId, pid), true, await getReportNotes(u.teamId, noteKey(unit, periodStart(unit, date), pid)), acts, todayKST(), unit,
+          { scopeName: pname, programRows: program ? undefined : programCompare(full, programs, unit, date) }).markdown;
+        return kind === 'report-md' ? file(md, `보고서_${pname}_${UNIT_WORDS[unit].name}_${date}.md`, 'text/markdown') : file(mdToHtml(md, `보고서 ${date}`), `보고서_${pname}_${UNIT_WORDS[unit].name}_${date}.html`, 'text/html');
       }
       case 'weekly-csv': {
         const s = periodSeries(ctx, unit, date, unit === 'day' ? 31 : 12);
         return file(toCsv([[{ day: '날짜', week: '주차', month: '월' }[unit], '신규문의', '신규(추정)', '상담고객', '상담기록', '부재', '재컨택', '재컨택예정', '방문예약', '방문', '접수', '등록', '환불', '보류'],
-          ...s.map(w => [w.label, w.newInquiries, w.newInquiriesEstimated, w.activeCustomers, w.activities, w.no_answer, w.recontact, w.recontactDue, w.visit_booked, w.visited, w.applied, w.registered, w.refunded, w.hold])]), `${UNIT_WORDS[unit].name}_${date}.csv`, 'text/csv');
+          ...s.map(w => [w.label, w.newInquiries, w.newInquiriesEstimated, w.activeCustomers, w.activities, w.no_answer, w.recontact, w.recontactDue, w.visit_booked, w.visited, w.applied, w.registered, w.refunded, w.hold])]), `${pname}_${UNIT_WORDS[unit].name}_${date}.csv`, 'text/csv');
       }
       case 'cumulative-csv': {
         const c = cumulative(ctx);
         const rows: (string | number)[][] = [['구분', '값', '고객', '방문예약', '방문', '접수', '등록', '환불', '등록률']];
-        for (const [g, list] of [['접수경로', c.byChannel], ['코스픽', c.byCourse], ['등록구분', c.byRegType], ['재컨택구분', c.byRecontactKind], ['계열·반', c.byTrack], ['학력', c.bySchoolType], ['성별', c.byGender]] as const)
+        for (const [g, list] of [['접수경로', c.byChannel], ['코스픽', c.byCourse], ['등록구분', c.byRegType], ['재컨택구분', c.byRecontactKind], ['학력', c.bySchoolType], ['성별', c.byGender]] as const)
           for (const b of list) rows.push([g, b.key, b.customers, b.visitBooked, b.visited, b.applied, b.registered, b.refunded, fmtRate(b.regRate)]);
-        return file(toCsv(rows), `누적현황_${todayKST()}.csv`, 'text/csv');
+        return file(toCsv(rows), `누적현황_${pname}_${todayKST()}.csv`, 'text/csv');
       }
       case 'guides-md': {
-        const g = await listGuides(u.teamId);
+        const g = await listGuides(u.teamId, pid);
         const its = intentsInRange(ctx, weekStart(date), addDays(weekStart(date), 6), g);
         const rest = g.filter(x => !its.some(i => `intent:${i.id}` === x.concept));
-        const md = ['# 다음 주 상담팀 권장 응대 가이드', '', ...its.flatMap((x, i) => [`## Q${i + 1}. ${x.question}`, '', `(이번 주 ${x.customers}명 · ${x.teamEdited ? '팀 확정' : '기본 문구'})`, '', '**권장 응대**', '', x.answer, '', `**추가 확인:** ${x.checks}`, '']),
+        const md = [`# 다음 주 상담팀 권장 응대 가이드 — ${pname}`, '', ...its.flatMap((x, i) => [`## Q${i + 1}. ${x.question}`, '', `(이번 주 ${x.customers}명 · ${x.teamEdited ? '팀 확정' : '기본 문구'})`, '', '**권장 응대**', '', x.answer, '', `**추가 확인:** ${x.checks}`, '']),
           ...(rest.length ? ['# 그 밖의 팀 확정 문구', '', ...rest.flatMap(x => [`## ${x.question}`, '', x.answer, '', x.checks ? `**추가 확인:** ${x.checks}` : '', ''])] : [])];
-        return file(md.join('\n'), `응대가이드_${date}.md`, 'text/markdown');
+        return file(md.join('\n'), `응대가이드_${pname}_${date}.md`, 'text/markdown');
       }
       case 'actions-csv': {
         const a = await listActions(u.teamId);

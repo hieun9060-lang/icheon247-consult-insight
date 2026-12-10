@@ -1,5 +1,7 @@
 import { pageUser, pickPeriod } from '../../../lib/server/page';
-import { loadCtx } from '../../../lib/server/store';
+import { loadScope } from '../../../lib/server/programs';
+import { programCompare } from '../../../lib/engine/programs';
+import { ProgramCompareCard } from '../../../components/Programs';
 import { period, periodSeries } from '../../../lib/engine/analyze';
 import { UNIT_WORDS, wa } from '../../../lib/engine/dates';
 import { BarList, Trend } from '../../../components/Charts';
@@ -14,17 +16,18 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const { unit, date } = pickPeriod(sp);
   const W = UNIT_WORDS[unit];
-  const ctx = await loadCtx(u.teamId);
-  if (!ctx.customers.length) return <><h1>대시보드</h1><p className="sub">아직 업로드된 상담 자료가 없습니다. <Link href="/upload">상담 자료 업로드</Link>에서 시작하세요.</p></>;
+  const { ctx, full, program, programs } = await loadScope(u.teamId);
+  const scopeName = program ? program.name : '전체';
+  if (!ctx.customers.length) return <><h1>{scopeName} 대시보드</h1><p className="sub">아직 업로드된 상담 자료가 없습니다. <Link href="/upload">상담 자료 업로드</Link>에서 시작하세요.{program ? ' 이 반을 지정해 올린 자료가 아직 없습니다.' : ''}</p></>;
   const w = period(ctx, unit, date);
-  const intents = intentsInRange(ctx, w.weekStart, w.weekEnd, await listGuides(u.teamId), { from: w.prevStart, to: w.prevEnd });
+  const intents = intentsInRange(ctx, w.weekStart, w.weekEnd, await listGuides(u.teamId, program?.id ?? null), { from: w.prevStart, to: w.prevEnd });
   const series = periodSeries(ctx, unit, w.weekStart, W.series);
   const P = W.prev;
   const c = w.current, d = w.delta;
   return (
     <>
       {sp.denied && <p className="alert err">해당 화면 권한이 없습니다.</p>}
-      <div className="row"><div><h1>{W.name} 대시보드</h1><p className="sub">{w.label} · {P}({w.prevLabel}){wa(P)} 비교{unit === 'week' ? ' · 월요일 시작' : ''}</p></div><div className="spacer" />
+      <div className="row"><div><h1>{scopeName} · {W.name} 대시보드</h1><p className="sub">{w.label} · {P}({w.prevLabel}){wa(P)} 비교{unit === 'week' ? ' · 월요일 시작' : ''}</p></div><div className="spacer" />
         <PeriodPicker unit={unit} date={date} start={w.weekStart} path="/dashboard" /></div>
       <div className="grid g5">
         <Kpi prevLabel={P} label="신규 문의 고객" value={c.newInquiries} delta={d.newInquiries} />
@@ -45,6 +48,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Kpi prevLabel={P} label={`${W.cur} 재컨택 예정`} value={c.recontactDue} delta={d.recontactDue} />
       </div>
       <p className="note">신규 문의는 <b>최초 문의일</b> 기준, 나머지는 해당 기간의 <b>활동일</b> 기준(고객 수, 중복 제거). {W.cur} 신규 중 {c.newInquiriesEstimated}명은 최초 문의일 칸이 없어 첫 기록일로 추정.</p>
+      {!program && <ProgramCompareCard rows={programCompare(full, programs, unit, date)} cur={`${W.cur} · ${w.label}`} />}
       <div className="grid g2 section">
         <div className="card"><Trend title={`${W.seriesTitle} 신규 문의 고객`} points={series.map(s => ({ label: s.short, value: s.newInquiries }))} highlight={W.series - 1} /></div>
         <div className="card"><Trend title={`${W.seriesTitle} 등록 고객`} points={series.map(s => ({ label: s.short, value: s.registered }))} highlight={W.series - 1} /></div>

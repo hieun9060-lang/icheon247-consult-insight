@@ -1,0 +1,70 @@
+import { describe, it, expect, beforeAll } from 'vitest';
+import fs from 'node:fs';
+import { resetDbForTests, db as getDb } from '../lib/server/db';
+import { createTeam, createUser } from '../lib/server/auth';
+import { importRows, loadCtx, deleteUpload } from '../lib/server/store';
+import { listPrograms } from '../lib/server/programs';
+import { listGuides } from '../lib/server/guides';
+import { parseInput } from '../lib/engine/parse';
+import { autoMap } from '../lib/engine/mapping';
+import { followUps, cumulative } from '../lib/engine/analyze';
+import { scopeCtx, programCumulative, moveStats } from '../lib/engine/programs';
+
+const REF = '2026-12-06';
+let T: number, U: number, rows: string[][], header: string[] | null;
+let P: { id: number; name: string }[];
+const up = (rs: string[][], pid: number, ref = REF) => importRows(T, U, rs, autoMap(rs, header).mapping, ref, 'xlsx', pid);
+
+beforeAll(async () => {
+  if (!process.env.DATABASE_URL) process.env.DATABASE_FILE = ':memory:';
+  await resetDbForTests();
+  T = await createTeam('모집반 테스트'); U = await createUser(T, 'p@test.local', '관리자', 'admin', 'Passw0rd!!');
+  const t = await parseInput({ text: fs.readFileSync('samples/sample_1_headerless.tsv', 'utf8') });
+  rows = t.rows; header = t.header;
+  P = await listPrograms(T);
+});
+
+describe('모집반(반별 시트) 업로드', () => {
+  it('기본 3개 반이 만들어진다', () => {
+    expect(P.map(p => p.name)).toEqual(['프리조기선발반', '조기선발반', '재수정규반']);
+  });
+  it('프리 시트 → 조기 시트로 옮긴 행은 반 이동으로 기록되고 상담 기록은 원래 반에 남는다', async () => {
+    const r1 = await up(rows.slice(0, 10), P[0].id);
+    expect(r1.programMovesIn).toBe(0);
+    const r2 = await up(rows.slice(8, 16), P[1].id, '2026-12-08');
+    expect(r2.programMovesIn).toBe(2);
+    const ctx = await loadCtx(T);
+    const names = new Map(P.map(p => [p.id, p.name]));
+    const moved = ctx.customers.filter(c => c.firstProgramId === P[0].id && c.programId === P[1].id);
+    expect(moved).toHaveLength(2);
+    // 옮겨진 고객의 기존 기록은 프리 반 기록으로 유지
+    const pre = scopeCtx(ctx, P[0].id, names), early = scopeCtx(ctx, P[1].id, names);
+    expect(pre.customers).toHaveLength(10);
+    expect(pre.customers.filter(c => c.movedTo === '조기선발반')).toHaveLength(2);
+    expect(followUps(pre, REF).some(c => c.movedTo)).toBe(false);
+    expect(early.customers.filter(c => c.movedFrom === '프리조기선발반')).toHaveLength(2);
+    expect(pre.activities.every(a => a.programId === P[0].id)).toBe(true);
+    // 전체는 한 사람을 한 번만, 반별 합계는 옮겨진 고객만큼 더 큼
+    expect(cumulative(ctx).customers).toBe(16);
+    expect(cumulative(pre).customers + cumulative(early).customers).toBe(18);
+    const pc = programCumulative(ctx, P);
+    expect(pc.flows[0]).toMatchObject({ from: '프리조기선발반', to: '조기선발반', customers: 2 });
+    expect(moveStats(ctx, P[0].id).out).toBe(2);
+  });
+  it('옮겨 간 행이 예전 반 시트에 다시 있으면 확인 필요로 알리고, 그 업로드를 지우면 되돌린다', async () => {
+    const r3 = await up(rows.slice(0, 10), P[0].id, '2026-12-09');
+    expect(r3.programMovesBack).toBe(2);
+    expect(r3.warnings.some(w => w.msg.includes('복사'))).toBe(true);
+    await deleteUpload(T, r3.uploadId, U);
+    const ctx = await loadCtx(T);
+    expect(ctx.customers.filter(c => c.firstProgramId === P[0].id && c.programId === P[1].id)).toHaveLength(2);
+  });
+  it('응대 문구: 반 전용 문구가 공통 문구를 대신한다', async () => {
+    const d = await getDb();
+    await d.run("INSERT INTO guides (team_id, concept, question, answer, program_id, updated_at) VALUES (?, 'intent:cost', '비용 문의', '공통 답', NULL, 'x')", T);
+    await d.run("INSERT INTO guides (team_id, concept, question, answer, program_id, updated_at) VALUES (?, 'intent:cost', '비용 문의', '조기 답', ?, 'x')", T, P[1].id);
+    expect((await listGuides(T, null)).find(g => g.concept === 'intent:cost')?.answer).toBe('공통 답');
+    expect((await listGuides(T, P[1].id)).find(g => g.concept === 'intent:cost')?.answer).toBe('조기 답');
+    expect((await listGuides(T, P[0].id)).find(g => g.concept === 'intent:cost')?.answer).toBe('공통 답');
+  });
+});

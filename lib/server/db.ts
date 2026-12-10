@@ -81,9 +81,20 @@ CREATE TABLE IF NOT EXISTS report_notes (
   team_id BIGINT NOT NULL, week_start TEXT NOT NULL, highlights TEXT, improvements TEXT, plans TEXT,
   updated_by BIGINT, updated_at TEXT NOT NULL, PRIMARY KEY (team_id, week_start)
 );
+CREATE TABLE IF NOT EXISTS programs (
+  id ${ID[k]}, team_id BIGINT NOT NULL REFERENCES teams(id) ON DELETE CASCADE, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS program_moves (
+  id ${ID[k]}, team_id BIGINT NOT NULL, customer_id BIGINT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  from_program BIGINT, to_program BIGINT NOT NULL, at_date TEXT, upload_id BIGINT, created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
   id ${ID[k]}, team_id BIGINT, user_id BIGINT, action TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
 );`;
+
+/** 모집반(프리조기선발반·조기선발반·재수정규반 …) 구분을 위해 추가한 열 */
+const MIGRATE_BIGINT: [string, string][] = [['uploads', 'program_id'], ['customers', 'program_id'], ['customers', 'first_program_id'], ['guides', 'program_id']];
 
 /** 'YYYY-MM-DD HH:MM:SS' UTC — 두 DB 모두 문자열로 저장 */
 export const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
@@ -97,6 +108,7 @@ async function makeSqlite(file: string): Promise<Db> {
   raw.exec(schema('sqlite'));
   for (const col of ['next_contact_date', 'recontact1', 'recontact2', 'recontact3', 'course', 'recontact_kind', 'reg_type']) { try { raw.exec(`ALTER TABLE customers ADD COLUMN ${col} TEXT`); } catch { /* 이미 있음 */ } }
   try { raw.exec('ALTER TABLE guides ADD COLUMN checks TEXT'); } catch { /* 이미 있음 */ }
+  for (const [t, col] of MIGRATE_BIGINT) { try { raw.exec(`ALTER TABLE ${t} ADD COLUMN ${col} BIGINT`); } catch { /* 이미 있음 */ } }
   let chain: Promise<unknown> = Promise.resolve(); // 단일 연결 트랜잭션 직렬화
   const base = (): Db => ({
     kind: 'sqlite',
@@ -127,10 +139,10 @@ async function makePg(rawUrl: string): Promise<Db> {
   types.setTypeParser(20, v => Number(v)); // BIGINT(COUNT 등) → number
   const pool = new Pool({ connectionString: url, max: Number(process.env.PG_POOL_MAX || 3), ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: false } });
   await pool.query(schema('pg'));
-  await pool.query(['next_contact_date', 'recontact1', 'recontact2', 'recontact3', 'course', 'recontact_kind', 'reg_type'].map(c => `ALTER TABLE customers ADD COLUMN IF NOT EXISTS ${c} TEXT;`).join('\n') + '\nALTER TABLE guides ADD COLUMN IF NOT EXISTS checks TEXT;');
+  await pool.query(['next_contact_date', 'recontact1', 'recontact2', 'recontact3', 'course', 'recontact_kind', 'reg_type'].map(c => `ALTER TABLE customers ADD COLUMN IF NOT EXISTS ${c} TEXT;`).join('\n') + '\nALTER TABLE guides ADD COLUMN IF NOT EXISTS checks TEXT;\n' + MIGRATE_BIGINT.map(([t, c]) => `ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS ${c} BIGINT;`).join('\n'));
   // Supabase 등은 public 스키마를 공개 API(anon 키)로 노출할 수 있으므로 모든 테이블에 RLS 를 켜서 차단한다.
   // 앱은 테이블 소유자(서버 전용 DATABASE_URL)로 접속하므로 영향 없음.
-  await pool.query(['teams','users','sessions','uploads','customers','identifiers','activities','status_history','meetings','guides','actions','report_notes','audit']
+  await pool.query(['teams','users','sessions','uploads','customers','identifiers','activities','status_history','meetings','guides','actions','report_notes','audit','programs','program_moves']
     .map(t => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`).join('\n'));
   type Q = { query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount: number | null }> };
   const wrap = (c: Q, inTx: boolean): Db => ({

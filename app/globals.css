@@ -68,3 +68,5 @@ details summary { cursor: pointer; color: var(--text-secondary); font-size: 12px
 .pii { color: var(--bad); font-size: 11px; }
 @media print { .side, .noprint { display: none !important; } .shell { display: block; } main { padding: 0; } .card { border: none; } }
 .seg{display:inline-flex;gap:4px}
+.progbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:-4px 0 18px;padding-bottom:14px;border-bottom:1px solid var(--line,#e5e5e5)}
+.progbar .btn{padding:6px 12px}
