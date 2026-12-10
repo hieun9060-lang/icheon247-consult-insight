@@ -94,7 +94,7 @@ CREATE TABLE IF NOT EXISTS audit (
 );`;
 
 /** 모집반(프리조기선발반·조기선발반·재수정규반 …) 구분을 위해 추가한 열 */
-const MIGRATE_BIGINT: [string, string][] = [['uploads', 'program_id'], ['customers', 'program_id'], ['customers', 'first_program_id'], ['guides', 'program_id']];
+const MIGRATE_BIGINT: [string, string][] = [['uploads', 'program_id'], ['customers', 'program_id'], ['customers', 'first_program_id'], ['guides', 'program_id'], ['activities', 'program_id']];
 
 /** 'YYYY-MM-DD HH:MM:SS' UTC — 두 DB 모두 문자열로 저장 */
 export const now = () => new Date().toISOString().replace('T', ' ').slice(0, 19);

@@ -30,7 +30,7 @@ export function ProgramCumulativeCard({ data }: { data: ReturnType<typeof progra
       {data.flows.length ? <table className="t"><thead><tr><th>처음 반</th><th>옮겨 간 반</th><th className="num">고객</th><th className="num">옮겨 간 반에서 등록</th><th className="num">등록 비율</th></tr></thead>
         <tbody>{data.flows.map((f, i) => <tr key={i}><td>{f.from}</td><td>{f.to}</td><td className="num">{f.customers}</td><td className="num">{f.registered}</td><td className="num">{pct(f.registered, f.customers)}</td></tr>)}</tbody></table>
         : <p className="note">아직 반 이동 기록이 없습니다. 고객 행을 다른 반 시트로 옮긴 뒤 그 반 시트를 올리면 여기에 쌓입니다.</p>}
-      {data.unassigned > 0 && <p className="alert">반이 지정되지 않은 고객 {data.unassigned}명이 있습니다(모집반 기능 이전에 올린 자료). 반별 화면에는 나오지 않고 전체에만 포함됩니다. 업로드 화면에서 예전 업로드를 지우고 반별로 다시 올리면 정리됩니다.</p>}
+      {data.unassigned > 0 && <p className="alert">반이 지정되지 않은 고객 {data.unassigned}명이 있습니다(모집반 기능 이전에 올린 자료). 반별 화면에는 나오지 않고 전체에만 포함됩니다. 반별 시트를 올리면 그 시트에 있는 고객은 자동으로 그 반으로 정리됩니다.</p>}
     </div>
   );
 }

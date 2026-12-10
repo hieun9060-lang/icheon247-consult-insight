@@ -14,7 +14,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   const program = await currentProgram(u.teamId);
   const names = new Map((await listPrograms(u.teamId, true)).map(p => [p.id, p.name]));
   // 반을 고르면: 지금 그 반 시트에 있거나, 그 반 시트로 올린 기록이 있는 고객
-  if (program) { where.push('(program_id = ? OR id IN (SELECT a.customer_id FROM activities a JOIN uploads up ON up.id = a.upload_id WHERE a.team_id = ? AND up.program_id = ?))'); args.push(program.id, u.teamId, program.id); }
+  if (program) { where.push('(program_id = ? OR id IN (SELECT a.customer_id FROM activities a LEFT JOIN uploads up ON up.id = a.upload_id WHERE a.team_id = ? AND COALESCE(a.program_id, up.program_id) = ?))'); args.push(program.id, u.teamId, program.id); }
   const rows = await (await db()).all(`SELECT id, pseudo, channel, program_id, current_status, current_status_raw, first_inquiry_date, first_inquiry_estimated, last_activity_date, dnc, last_upload_id, last_row FROM customers WHERE ${where.join(' AND ')} ORDER BY last_activity_date DESC NULLS LAST LIMIT 300`, ...args) as Record<string, string | number | null>[];
   return (
     <>

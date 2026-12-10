@@ -19,7 +19,7 @@ export interface ImportReport {
   warnings: { row: number; msg: string }[];
   verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] };
   /** 모집반 */
-  programId?: number | null; programMovesIn?: number; programMovesBack?: number;
+  programId?: number | null; programMovesIn?: number; programMovesBack?: number; activitiesAdopted?: number;
 }
 
 export function normalizeAll(rows: string[][], mapping: FieldKey[], ref: string) {
@@ -46,6 +46,7 @@ export async function importRows(teamId: number, userId: number, rows: string[][
     };
     // 왕복 횟수를 줄이려고 팀의 식별 해시·기존 활동 해시를 한 번에 읽는다
     const ident = new Map((await d.all<{ ident_hash: string; customer_id: number }>('SELECT ident_hash, customer_id FROM identifiers WHERE team_id = ?', teamId)).map(r => [r.ident_hash, n(r.customer_id)]));
+    const dupHashes: string[] = [];
     const knownActs = new Set((await d.all<{ hash: string }>('SELECT hash FROM activities WHERE team_id = ?', teamId)).map(r => r.hash));
     const touched = new Set<number>(), seenThisUpload = new Set<number>();
     const pendingActs: Param[][] = [];
@@ -98,7 +99,7 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       seenThisUpload.add(cid); touched.add(cid);
 
       for (const a of r.activities) {
-        if (knownActs.has(a.hash)) { rep.activitiesDuplicate++; continue; }
+        if (knownActs.has(a.hash)) { rep.activitiesDuplicate++; dupHashes.push(a.hash); continue; }
         knownActs.add(a.hash); rep.activitiesInserted++;
         pendingActs.push([teamId, cid, uploadId, a.date, a.dateInferred ? 1 : 0, a.future ? 1 : 0, a.staff, a.type, a.source, a.text, JSON.stringify(a.segments), a.hash]);
       }
@@ -108,6 +109,15 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       if (dncAct) await applyStatus(d, teamId, cid, 'dnc', '재컨택 금지(상담 이력)', dncAct.date, `upload:${uploadId}`, rep);
     }
     await flush(d, pendingIdents, pendingActs, 0);
+    // 모집반 기능 이전에(반 지정 없이) 올린 같은 상담 기록은 이번 반으로 넘겨받는다 — 기존 자료를 지우지 않고 반별로 나눌 수 있게
+    if (programId && dupHashes.length) {
+      for (let i = 0; i < dupHashes.length; i += 400) {
+        const b = dupHashes.slice(i, i + 400);
+        const r = await d.run(`UPDATE activities SET program_id = ? WHERE team_id = ? AND program_id IS NULL AND hash IN (${b.map(() => '?').join(',')})
+          AND upload_id IN (SELECT id FROM uploads WHERE team_id = ? AND program_id IS NULL)`, programId, teamId, ...b, teamId);
+        rep.activitiesAdopted = (rep.activitiesAdopted ?? 0) + r;
+      }
+    }
     for (const cid of touched) await refreshDates(d, teamId, cid);
 
     const actual = n((await d.get<Row>('SELECT COUNT(*) AS n FROM activities WHERE team_id = ? AND upload_id = ?', teamId, uploadId))!.n);
@@ -208,7 +218,7 @@ export async function loadCtx(teamId: number): Promise<Ctx> {
     programId: r.program_id == null ? null : n(r.program_id), firstProgramId: r.first_program_id == null ? null : n(r.first_program_id),
   }));
   // 상담 기록의 반 = 그 기록이 처음 올라온 업로드의 반(행을 다른 반 시트로 옮겨도 바뀌지 않음)
-  const activities: Act[] = (await d.all<Row>('SELECT a.customer_id, a.date, a.type, a.staff, a.source, a.text, a.segments_json, u.program_id FROM activities a LEFT JOIN uploads u ON u.id = a.upload_id WHERE a.team_id = ?', teamId)).map(r => ({
+  const activities: Act[] = (await d.all<Row>('SELECT a.customer_id, a.date, a.type, a.staff, a.source, a.text, a.segments_json, COALESCE(a.program_id, u.program_id) AS program_id FROM activities a LEFT JOIN uploads u ON u.id = a.upload_id WHERE a.team_id = ?', teamId)).map(r => ({
     customerId: n(r.customer_id), date: (r.date as string) ?? null, type: r.type as ActType, staff: String(r.staff ?? ''), source: String(r.source),
     text: String(r.text ?? ''), segments: JSON.parse(String(r.segments_json ?? '[]')), programId: r.program_id == null ? null : n(r.program_id),
   }));

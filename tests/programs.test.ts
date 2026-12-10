@@ -59,6 +59,20 @@ describe('모집반(반별 시트) 업로드', () => {
     const ctx = await loadCtx(T);
     expect(ctx.customers.filter(c => c.firstProgramId === P[0].id && c.programId === P[1].id)).toHaveLength(2);
   });
+  it('반 지정 없이 올린 예전 기록은 지우지 않아도 반별 시트를 올리면 그 반으로 정리된다', async () => {
+    const T2 = await createTeam('예전 자료'); const U2 = await createUser(T2, 'old@test.local', '관리자', 'admin', 'Passw0rd!!');
+    const P2 = await listPrograms(T2);
+    const m = autoMap(rows, header).mapping;
+    await importRows(T2, U2, rows.slice(0, 20), m, REF, 'tsv', null);          // 모집반 기능 이전(반 미지정)
+    const r = await importRows(T2, U2, rows.slice(0, 12), m, REF, 'tsv', P2[0].id); // 프리 시트
+    expect(r.activitiesInserted).toBe(0);
+    expect(r.activitiesAdopted).toBeGreaterThan(0);
+    const ctx = await loadCtx(T2);
+    const names = new Map(P2.map(p => [p.id, p.name]));
+    expect(scopeCtx(ctx, P2[0].id, names).customers).toHaveLength(12);
+    expect(cumulative(ctx).customers).toBe(20);
+    expect(programCumulative(ctx, P2).unassigned).toBe(8);
+  });
   it('응대 문구: 반 전용 문구가 공통 문구를 대신한다', async () => {
     const d = await getDb();
     await d.run("INSERT INTO guides (team_id, concept, question, answer, program_id, updated_at) VALUES (?, 'intent:cost', '비용 문의', '공통 답', NULL, 'x')", T);

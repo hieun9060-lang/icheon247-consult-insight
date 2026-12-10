@@ -30,7 +30,7 @@ export default async function CustomerDetail({ params, searchParams }: { params:
   const id = Number((await params).id); const { e } = await searchParams;
   const c = await (await db()).get('SELECT * FROM customers WHERE id = ? AND team_id = ?', id, u.teamId) as Record<string, string | number | null> | undefined;
   if (!c) notFound();
-  const acts = await (await db()).all('SELECT a.date, a.type, a.staff, a.source, a.text, a.segments_json, a.upload_id, up.program_id FROM activities a LEFT JOIN uploads up ON up.id = a.upload_id WHERE a.customer_id = ? AND a.team_id = ? ORDER BY a.date IS NULL, a.date, a.id', id, u.teamId) as Record<string, string | number | null>[];
+  const acts = await (await db()).all('SELECT a.date, a.type, a.staff, a.source, a.text, a.segments_json, a.upload_id, COALESCE(a.program_id, up.program_id) AS program_id FROM activities a LEFT JOIN uploads up ON up.id = a.upload_id WHERE a.customer_id = ? AND a.team_id = ? ORDER BY a.date IS NULL, a.date, a.id', id, u.teamId) as Record<string, string | number | null>[];
   const names = new Map((await listPrograms(u.teamId, true)).map(p => [p.id, p.name]));
   const pn = (v: unknown) => (v == null ? '반 미지정' : names.get(Number(v)) ?? '숨긴 반');
   const moves = await (await db()).all('SELECT from_program, to_program, at_date, upload_id FROM program_moves WHERE customer_id = ? AND team_id = ? ORDER BY id', id, u.teamId) as Record<string, string | number | null>[];
