@@ -62,5 +62,7 @@ export async function loadScope(teamId: number) {
   const full = seasonCtx(all, season);
   const prevFull = compare ? seasonCtx(all, season - 1) : null;
   const narrow = (c: typeof all) => (program ? scopeCtx(c, program.id, names) : c);
-  return { all, full, prevFull, programs, program, names, season, compare, seasons, ctx: narrow(full), prev: prevFull ? narrow(prevFull) : null };
+  // 연도별 비교: 올해 + 자료가 있는 지난 모집 연도(최대 2개 → 3개년)
+  const years = compare ? [0, 1, 2].map(i => season - i).filter((s, i) => i < 2 || seasons.includes(s)).map(s => { const f = seasonCtx(all, s); return { season: s, ctx: narrow(f), full: f }; }) : [];
+  return { all, full, prevFull, programs, program, names, season, compare, seasons, years, ctx: narrow(full), prev: prevFull ? narrow(prevFull) : null };
 }

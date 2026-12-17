@@ -276,8 +276,8 @@ export async function purgeExpired(teamId: number, today = todayKST(), userId: n
   return (await db()).tx(async d => {
     const t = (await d.get<Row>('SELECT retention_days FROM teams WHERE id = ?', teamId))!;
     const cutoff = addDays(today, -n(t.retention_days));
-    // 올해·전년 모집 연도 자료는 2개년 비교에 쓰이므로 보존기간이 지나도 지우지 않는다
-    const keepFrom = seasonOf(today) - 1;
+    // 올해·전년·2년 전 모집 연도 자료는 3개년 비교에 쓰이므로 보존기간이 지나도 지우지 않는다
+    const keepFrom = seasonOf(today) - 2;
     const old = await d.all<Row>("SELECT id, dnc FROM customers WHERE team_id = ? AND COALESCE(last_activity_date, first_inquiry_date, substr(updated_at,1,10)) < ? AND COALESCE(season, ?) < ?", teamId, cutoff, BASE_SEASON, keepFrom);
     let removed = 0, scrubbed = 0;
     for (const c of old) {

@@ -1,5 +1,5 @@
 import { pageUser, pickPeriod, fitSeasonDate } from '../../../lib/server/page';
-import { yearPeriodCompare } from '../../../lib/engine/seasons';
+import { multiPeriodCompare } from '../../../lib/engine/seasons';
 import { YearPeriodCard } from '../../../components/YearCompare';
 import { loadScope } from '../../../lib/server/programs';
 import { programCompare } from '../../../lib/engine/programs';
@@ -19,7 +19,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const pp = pickPeriod(sp);
   const unit = pp.unit;
   const W = UNIT_WORDS[unit];
-  const { ctx, full, program, programs, prev, prevFull, season, compare } = await loadScope(u.teamId);
+  const { ctx, full, program, programs, prev, season, compare, years } = await loadScope(u.teamId);
   const date = fitSeasonDate(pp.date, season, sp);
   const scopeName = `${season} 모집 · ${program ? program.name : '전체'}`;
   if (!ctx.customers.length) return <><h1>{scopeName} 대시보드</h1><p className="sub">아직 업로드된 상담 자료가 없습니다. <Link href="/upload">상담 자료 업로드</Link>에서 시작하세요.{program ? ' 이 반을 지정해 올린 자료가 아직 없습니다.' : ''}</p></>;
@@ -52,7 +52,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Kpi prevLabel={P} label={`${W.cur} 재컨택 예정`} value={c.recontactDue} delta={d.recontactDue} />
       </div>
       <p className="note">신규 문의는 <b>최초 문의일</b> 기준, 나머지는 해당 기간의 <b>활동일</b> 기준(고객 수, 중복 제거). {W.cur} 신규 중 {c.newInquiriesEstimated}명은 최초 문의일 칸이 없어 첫 기록일로 추정.</p>
-      {compare && prev && <YearPeriodCard d={yearPeriodCompare(ctx, prev, unit, date, season, program ? undefined : programs, full, prevFull ?? undefined)} curWord={W.name} scopeName={program?.name ?? '전체'} />}
+      {compare && prev && <YearPeriodCard d={multiPeriodCompare(years, unit, date, program ? undefined : programs)} curWord={W.name} scopeName={program?.name ?? '전체'} />}
       {!program && <ProgramCompareCard rows={programCompare(full, programs, unit, date)} cur={`${W.cur} · ${w.label}`} />}
       <div className="grid g2 section">
         <div className="card"><Trend title={`${W.seriesTitle} 신규 문의 고객`} points={series.map(s => ({ label: s.short, value: s.newInquiries }))} highlight={W.series - 1} /></div>

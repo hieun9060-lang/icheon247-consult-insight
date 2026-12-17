@@ -9,7 +9,7 @@ import { parseInput } from '../lib/engine/parse';
 import { autoMap } from '../lib/engine/mapping';
 import { followUps, cumulative } from '../lib/engine/analyze';
 import { scopeCtx, programCumulative, moveStats } from '../lib/engine/programs';
-import { seasonCtx, yearPeriodCompare, yearCumulativeCompare, untilCtx } from '../lib/engine/seasons';
+import { seasonCtx, multiPeriodCompare, multiCumulativeCompare, untilCtx } from '../lib/engine/seasons';
 import { seasonOf, lastYearSame } from '../lib/engine/dates';
 
 const REF = '2026-12-06';
@@ -87,11 +87,17 @@ describe('모집반(반별 시트) 업로드', () => {
     const a = seasonCtx(ctx, 2028), b = seasonCtx(ctx, 2027);
     expect(a.customers).toHaveLength(30); expect(b.customers).toHaveLength(30);
     expect(r.warnings.some(w => w.msg.includes('모집 연도를 잘못'))).toBe(true);
-    const y = yearPeriodCompare(a, b, 'month', '2026-11-20', 2028, P3, a, b);
-    expect(y.rows.find(x => x.key === 'newInquiries')).toBeDefined();
+    await importRows(T3, U3, rows.slice(0, 10), m, '2024-12-06', 'tsv', P3[1].id, 2026); // 3개년
+    const ctx3 = await loadCtx(T3); const c3 = seasonCtx(ctx3, 2026);
+    expect(c3.customers).toHaveLength(10);
+    const years = [{ season: 2028, ctx: a, full: a }, { season: 2027, ctx: b, full: b }, { season: 2026, ctx: c3, full: c3 }];
+    const y = multiPeriodCompare(years, 'month', '2026-11-20', P3);
+    expect(y.rows.find(x => x.key === 'newInquiries')!.vals).toHaveLength(3);
     expect(y.programRows).toHaveLength(3);
-    const c = yearCumulativeCompare(a, b, '2026-12-06', 2028, P3, a, b);
-    expect(c.funnel[0].cur).toBe(untilCtx(a, '2026-12-06').customers.length);
+    const c = multiCumulativeCompare(years, '2026-12-06', P3);
+    expect(c.days).toEqual(['2026-12-06', '2025-12-06', '2024-12-06']);
+    expect(c.funnel[0].vals[0]).toBe(untilCtx(a, '2026-12-06').customers.length);
+    expect(c.final[0].vals[2]).toBe(10);
   });
   it('응대 문구: 반 전용 문구가 공통 문구를 대신한다', async () => {
     const d = await getDb();

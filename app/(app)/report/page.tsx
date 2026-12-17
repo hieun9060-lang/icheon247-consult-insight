@@ -25,19 +25,19 @@ export default async function Report({ searchParams }: { searchParams: Promise<R
   const u = await pageUser('view_evidence');
   const sp = await searchParams;
   const pp = pickPeriod(sp), unit = pp.unit;
-  const { ctx, full, program, programs, prev, season, compare } = await loadScope(u.teamId);
+  const { ctx, full, program, programs, prev, season, compare, years } = await loadScope(u.teamId);
   const date = fitSeasonDate(pp.date, season, sp);
   const start = periodStart(unit, date);
   const ws = (compare ? 'Y2|' : season !== BASE_SEASON ? `S${season}|` : '') + noteKey(unit, start, program?.id ?? null);
   const [guides, actions, notes] = await Promise.all([listGuides(u.teamId, program?.id ?? null), listActions(u.teamId), getReportNotes(u.teamId, ws)]);
   const r = directorReport(ctx, date, guides, true, notes, actions.map(a => ({ title: String(a.title), owner: a.owner as string, due: a.due as string, status: String(a.status) })), todayKST(), unit,
-    { scopeName: `${season} 모집${compare ? ` vs ${season - 1} 모집` : ''} · ${program?.name ?? '전체'}`, programRows: program ? undefined : programCompare(full, programs, unit, date), prevCtx: prev ?? undefined, season });
+    { scopeName: `${compare ? years.map(y => `${y.season} 모집`).join(' vs ') : `${season} 모집`} · ${program?.name ?? '전체'}`, programRows: program ? undefined : programCompare(full, programs, unit, date), prevCtx: prev ?? undefined, season, years });
   const html = mdToHtml(r.markdown, '보고서');
   const body = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'));
   const editable = can(u.role, 'meeting');
   return (
     <>
-      <div className="row noprint"><h1>{season} 모집{compare ? ' 2개년 비교' : ''} · {program?.name ?? '전체'} · {UNIT_WORDS[unit].name} 보고서</h1><div className="spacer" /><PeriodPicker unit={unit} date={date} start={start} path="/report" /></div>
+      <div className="row noprint"><h1>{season} 모집{compare ? ` ${years.length}개년 비교` : ''} · {program?.name ?? '전체'} · {UNIT_WORDS[unit].name} 보고서</h1><div className="spacer" /><PeriodPicker unit={unit} date={date} start={start} path="/report" /></div>
       <div className="row noprint" style={{ margin: '8px 0 16px' }}>
         <a className="btn" href={`/api/export?kind=report-html&unit=${unit}&date=${date}`}>HTML 내려받기</a>
         <a className="btn" href={`/api/export?kind=report-md&unit=${unit}&date=${date}`}>Markdown 내려받기</a>
