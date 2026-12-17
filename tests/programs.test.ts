@@ -99,6 +99,37 @@ describe('모집반(반별 시트) 업로드', () => {
     expect(c.funnel[0].vals[0]).toBe(untilCtx(a, '2026-12-06').customers.length);
     expect(c.final[0].vals[2]).toBe(10);
   });
+  it('개강일 기준 자동 나누기: 등록한 고객은 등록일, 아니면 상담일로 다음에 개강하는 반', async () => {
+    const T4 = await createTeam('자동'); const U4 = await createUser(T4, 'auto-split@test.local', '관리자', 'admin', 'Passw0rd!!');
+    const P4 = await listPrograms(T4);
+    const st = new Map([[P4[0].id, '2026-12-05'], [P4[1].id, '2027-01-02']]);
+    const { programByStarts } = await import('../lib/engine/stats');
+    const order = P4.map(p => p.id);
+    const m = ['customer_id', 'first_inquiry_date', 'student_name', 'parent_phone', 'inquiry_summary', 'register_date'] as const;
+    const rs = [
+      ['A1', '2026-11-20', '가', '010-1111-0001', '비용 문의', ''],            // 상담 11/20 → 프리조기
+      ['A2', '2026-12-19', '나', '010-1111-0002', '일정 문의', '2026-12-25'],  // 등록 12/25 → 조기
+      ['A3', '2026-12-19', '다', '010-1111-0003', '기숙사 문의', '2027-01-19'], // 등록 1/19 → 재수정규
+      ['A4', '2026-12-10', '라', '010-1111-0004', '수업 문의', ''],            // 상담 12/10 → 조기
+    ];
+    const names = new Map(P4.map(p => [p.id, p.name]));
+    const r = await importRows(T4, U4, rs, [...m], '2026-12-30', 'tsv', null, 2028, {
+      names, programFor: rec => { const reg = rec.activities.filter(a => a.type === 'registered' && a.date).map(a => a.date!).sort().pop(); const d = reg ?? rec.firstInquiryDate; return d ? programByStarts(d, order, st) : null; } });
+    expect(r.autoSplit).toEqual({ 프리조기선발반: 1, 조기선발반: 2, 재수정규반: 1 });
+    const ctx = await loadCtx(T4);
+    const byPseudo = ctx.customers.map(c => names.get(c.programId!)).sort();
+    expect(byPseudo).toEqual(['재수정규반', '조기선발반', '조기선발반', '프리조기선발반']);
+    // 이 파일의 상담 기록도 그 반으로
+    const reg3 = ctx.customers.find(c => names.get(c.programId!) === '재수정규반')!;
+    expect(ctx.activities.filter(a => a.customerId === reg3.id).every(a => a.programId === reg3.programId)).toBe(true);
+    // 같은 파일을 다시 올려도(이번엔 A4가 1/5 등록) 반을 다시 정하고 기존 기록도 옮김
+    rs[3][5] = '2027-01-05';
+    await importRows(T4, U4, rs, [...m], '2027-01-10', 'tsv', null, 2028, { names, programFor: rec => { const reg = rec.activities.filter(a => a.type === 'registered' && a.date).map(a => a.date!).sort().pop(); return programByStarts(reg ?? rec.firstInquiryDate!, order, st); } });
+    const ctx2 = await loadCtx(T4);
+    const a4 = ctx2.customers.find(c => c.firstInquiryDate === '2026-12-10')!;
+    expect(names.get(a4.programId!)).toBe('재수정규반');
+    expect(ctx2.activities.filter(a => a.customerId === a4.id).every(a => a.programId === a4.programId)).toBe(true);
+  });
   it('응대 문구: 반 전용 문구가 공통 문구를 대신한다', async () => {
     const d = await getDb();
     await d.run("INSERT INTO guides (team_id, concept, question, answer, program_id, updated_at) VALUES (?, 'intent:cost', '비용 문의', '공통 답', NULL, 'x')", T);

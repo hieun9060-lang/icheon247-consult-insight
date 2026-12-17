@@ -6,6 +6,9 @@ import { FIELDS, FieldKey } from '../../../lib/engine/fields';
 import { importRows, normalizeAll } from '../../../lib/server/store';
 import { todayKST, seasonOf } from '../../../lib/engine/dates';
 import { listPrograms } from '../../../lib/server/programs';
+import { listStarts } from '../../../lib/server/stats';
+import { programByStarts } from '../../../lib/engine/stats';
+import type { NormRecord } from '../../../lib/engine/normalize';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -22,11 +25,27 @@ export async function POST(req: Request) {
     const ref = /^\d{4}-\d{2}-\d{2}$/.test(String(fd.get('ref') ?? '')) ? String(fd.get('ref')) : todayKST();
     const programId = Number(fd.get('program') ?? 0);
     // -1 = 여러 반이 섞인 파일(반 미지정): 전체 화면에만 반영
-    const prog = programId === -1 ? { id: null as number | null, name: '반 미지정' } : (await listPrograms(u.teamId)).find(p => p.id === programId);
+    const prog = programId === -1 ? { id: null as number | null, name: '반 미지정' } : programId === -2 ? { id: null as number | null, name: '개강일 기준 자동 나누기' } : (await listPrograms(u.teamId)).find(p => p.id === programId);
     if (!prog) throw new HttpError(400, '모집반을 선택하세요(이 파일이 어느 반 상담 시트인지)');
     const nowS = seasonOf(todayKST());
     const season = Number(fd.get('season') ?? nowS);
     if (!(season >= nowS - 3 && season <= nowS + 1)) throw new HttpError(400, '모집 연도를 확인하세요');
+    // 개강일 기준 자동 나누기: 등록한 고객은 (최신) 등록일, 아니면 상담일이 '다음에 개강하는 반'
+    let auto: { programFor: (r: NormRecord) => number | null; names: Map<number, string> } | undefined;
+    if (programId === -2) {
+      const progs = await listPrograms(u.teamId);
+      const st = new Map((await listStarts(u.teamId)).filter(x => x.season === season).map(x => [x.programId, x.date] as [number, string]));
+      if (!st.size) throw new HttpError(400, `${season} 모집의 반 개강일이 없습니다. '모집 인원 현황' 화면 아래 '반 개강일'에 먼저 넣어 주세요`);
+      const order = progs.map(p => p.id);
+      auto = {
+        names: new Map(progs.map(p => [p.id, p.name])),
+        programFor: r => {
+          const reg = r.activities.filter(a => a.type === 'registered' && a.date).map(a => a.date!).sort().pop();
+          const d = reg ?? r.firstInquiryDate;
+          return d ? programByStarts(d, order, st) : null;
+        },
+      };
+    }
     const file = fd.get('file');
     const text = fd.get('text');
     let table;
@@ -51,7 +70,7 @@ export async function POST(req: Request) {
     if (mode === 'commit') {
       if (!mapping.some(m => m === 'student_phone' || m === 'parent_phone' || m === 'customer_id' || m === 'student_name'))
         throw new HttpError(400, '중복 고객 판별을 위해 연락처·고객번호·이름 중 하나는 매핑해야 합니다');
-      const rep = await importRows(u.teamId, u.id, table.rows, mapping, ref, table.source, prog.id, season);
+      const rep = await importRows(u.teamId, u.id, table.rows, mapping, ref, table.source, prog.id, season, auto);
       return NextResponse.json({ ok: true, report: { ...rep, programName: `${season} 모집 · ${prog.name}` } });
     }
     // 미리보기: 마스킹된 값 + 정규화 결과 요약만 반환

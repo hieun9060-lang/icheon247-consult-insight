@@ -6,7 +6,7 @@ type Preview = { rows: number; width: number; method: string; mapping: FieldKey[
   sample: { firstInquiryDate: string | null; estimated: boolean; status: string; activities: { date: string | null; type: string; staff: string; segments: { text: string; role: string }[] }[] } | null; dates: { future: number; undated: number } };
 type Report = { uploadId: number; rowsRead: number; rowsSkipped: number; customersNew: number; customersUpdated: number; duplicateRowsMerged: number; activitiesInserted: number; activitiesDuplicate: number;
   statusChanges: number; dncBlocked: number; dncNew: number; piiColumnsDropped: string[]; ignoredColumns: number; maskedInText: number; warnings: { row: number; msg: string }[];
-  verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] }; programName?: string; programMovesIn?: number; programMovesBack?: number; activitiesAdopted?: number };
+  verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] }; programName?: string; programMovesIn?: number; programMovesBack?: number; activitiesAdopted?: number; autoSplit?: Record<string, number> };
 const ROLE: Record<string, string> = { question: '고객 질문', guidance: '상담원 안내', event: '이벤트', note: '메모' };
 const TYPE: Record<string, string> = { inquiry: '최초 문의', note: '상담', no_answer: '부재', visit_booked: '방문 예약', visited: '방문 완료', applied: '접수', registered: '등록', refunded: '환불', hold: '보류', recontact: '재컨택', dnc: '재컨택 금지', other: '기타' };
 const METHOD: Record<string, string> = { master: '학원 마스터 상담 시트 열 이름으로 인식', preset: '이천247 상담일지(21열) 형식으로 인식', header: '첫 행 제목으로 인식', content: '내용 패턴으로 추정', manual: '직접 지정' };
@@ -48,6 +48,7 @@ export function UploadWizard({ today, programs, defaultProgram, seasons, default
             {seasons.map(s => <option key={s} value={s}>{s} 모집 ({s - 2}.11 ~ {s - 1}.10){s === defaultSeason ? ' — 올해' : ''}</option>)}</select></label>
           <label className="f">모집반 (필수 — 이 파일이 어느 반 상담 시트인지)<select value={prog} onChange={e => setProg(Number(e.target.value))} required>
             <option value={0}>— 모집반 선택 —</option>{programs.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            <option value={-2}>여러 반이 한 시트에 — 개강일 기준 자동 나누기(등록한 고객은 등록일, 아니면 상담일)</option>
             <option value={-1}>여러 반이 섞인 파일(반 미지정 — 전체 화면에만 반영)</option></select></label>
           </div>
           <div className="row">
@@ -63,7 +64,7 @@ export function UploadWizard({ today, programs, defaultProgram, seasons, default
       {err && <p className="alert err">{err}</p>}
       {pv && (
         <div className="card grid">
-          <div className="row"><h2 style={{ margin: 0 }}>2. 컬럼 매핑 확인</h2><span className="tag good">{season} 모집 · {prog === -1 ? '반 미지정' : programs.find(p => p.id === prog)?.name}</span><span className="tag">{METHOD[pv.method] ?? pv.method}</span><span className="tag">{pv.rows}행 · {pv.width}열</span><div className="spacer" />
+          <div className="row"><h2 style={{ margin: 0 }}>2. 컬럼 매핑 확인</h2><span className="tag good">{season} 모집 · {prog === -1 ? '반 미지정' : prog === -2 ? '개강일 기준 자동 나누기' : programs.find(p => p.id === prog)?.name}</span><span className="tag">{METHOD[pv.method] ?? pv.method}</span><span className="tag">{pv.rows}행 · {pv.width}열</span><div className="spacer" />
             <button className="btn" onClick={() => setPv(null)}>처음으로</button></div>
           <p className="note">각 열이 무엇인지 확인하세요. <span className="pii">개인정보</span> 표시 열은 저장되지 않습니다. 모르는 열은 ‘사용 안 함’으로 두면 버려집니다. 미리보기 값은 가려진 상태입니다.</p>
           <div className="mapping"><table className="t"><thead><tr>{mapping.map((m, i) => (
@@ -98,6 +99,7 @@ export function UploadWizard({ today, programs, defaultProgram, seasons, default
             <tr><td>읽은 행 / 건너뛴 행</td><td className="n">{rep.rowsRead} / {rep.rowsSkipped}</td></tr>
             <tr><td>신규 고객 / 기존 고객 갱신 / 파일 내 중복 병합</td><td className="n">{rep.customersNew} / {rep.customersUpdated} / {rep.duplicateRowsMerged}</td></tr>
             <tr><td>새 상담 기록 / 이미 있던 기록(중복 제외)</td><td className="n">{rep.activitiesInserted} / {rep.activitiesDuplicate}</td></tr>
+            {rep.autoSplit && <tr><td>개강일 기준으로 나눈 결과(행 수)</td><td className="n">{Object.entries(rep.autoSplit).map(([k, v]) => `${k} ${v}`).join(' · ')}</td></tr>}
             <tr><td>반 지정 없이 올렸던 기존 상담 기록 중 이 반으로 정리된 건수</td><td className="n">{rep.activitiesAdopted ?? 0}</td></tr>
             <tr><td>다른 반 시트에서 옮겨 온 고객 / 그중 다시 돌아온 고객(확인 필요)</td><td className="n">{rep.programMovesIn ?? 0} / {rep.programMovesBack ?? 0}</td></tr>
             <tr><td>상태 변경 / 신규 재컨택 금지 / 재컨택 금지 보호로 차단된 변경</td><td className="n">{rep.statusChanges} / {rep.dncNew} / {rep.dncBlocked}</td></tr>

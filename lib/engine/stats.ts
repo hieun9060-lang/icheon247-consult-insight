@@ -128,11 +128,15 @@ const seasonOfDate = (d: string) => +d.slice(0, 4) + (+d.slice(5, 7) >= 11 ? 2 :
  *  예) 11/1~프리조기 개강 전날 → 프리조기선발반, 프리조기 개강일~조기 개강 전날 → 조기선발반, 조기 개강일부터 → 그다음 반(재수정규반).
  *  order: 반 순서(설정 순서), starts: 그 모집 연도의 반별 개강일 */
 export function splitByStarts(rows: StatRow[], season: number, order: string[], starts: Map<string, string>): StatRow[] {
+  if (!order.some(p => starts.has(p))) return [];
+  return rows.filter(r => r.program === TOTAL_PROGRAM && r.season === season).map(r => ({ ...r, program: programByStarts(r.date, order, starts)!, source: 'direct' as const }));
+}
+/** 날짜 → 그다음에 개강하는 반(개강일이 하나도 없으면 null). 마지막으로 아는 반이 개강한 뒤는 그다음 반 */
+export function programByStarts<T extends string | number>(date: string, order: T[], starts: Map<T, string>): T | null {
   const known = order.filter(p => starts.has(p));
-  if (!known.length) return [];
-  return rows.filter(r => r.program === TOTAL_PROGRAM && r.season === season).map(r => {
-    let target = order.find(p => starts.has(p) && r.date < starts.get(p)!);
-    if (!target) { const last = known[known.length - 1]; target = order[order.indexOf(last) + 1] ?? last; }
-    return { ...r, program: target, source: 'direct' as const };
-  });
+  if (!known.length) return null;
+  const t = order.find(p => starts.has(p) && date < starts.get(p)!);
+  if (t) return t;
+  const last = known[known.length - 1];
+  return order[order.indexOf(last) + 1] ?? last;
 }

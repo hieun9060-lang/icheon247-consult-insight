@@ -20,6 +20,8 @@ export interface ImportReport {
   verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] };
   /** 모집반 */
   programId?: number | null; programMovesIn?: number; programMovesBack?: number; activitiesAdopted?: number;
+  /** 개강일 기준 자동 나누기: 반별 고객 수(반을 못 정한 고객은 '반 미지정') */
+  autoSplit?: Record<string, number>;
 }
 
 export function normalizeAll(rows: string[][], mapping: FieldKey[], ref: string) {
@@ -31,7 +33,9 @@ export function normalizeAll(rows: string[][], mapping: FieldKey[], ref: string)
 
 const n = (v: unknown) => Number(v ?? 0);
 
-export async function importRows(teamId: number, userId: number, rows: string[][], mapping: FieldKey[], ref: string, source: string, programId: number | null = null, season: number = BASE_SEASON): Promise<ImportReport> {
+export async function importRows(teamId: number, userId: number, rows: string[][], mapping: FieldKey[], ref: string, source: string, programId: number | null = null, season: number = BASE_SEASON,
+  /** 개강일 기준 자동 나누기: 고객(행)마다 반을 정한다. 이 파일의 상담 기록도 모두 그 반으로 본다(이동으로 기록하지 않음) */
+  auto?: { programFor: (r: NormRecord) => number | null; names: Map<number, string> }): Promise<ImportReport> {
   const { recs, skipped } = normalizeAll(rows, mapping, ref);
   const secret = requireSecret('HMAC_SECRET');
   return (await db()).tx(async d => {
@@ -48,6 +52,8 @@ export async function importRows(teamId: number, userId: number, rows: string[][
     const ident = new Map((await d.all<{ ident_hash: string; customer_id: number }>('SELECT ident_hash, customer_id FROM identifiers WHERE team_id = ?', teamId)).map(r => [r.ident_hash, n(r.customer_id)]));
     const dupHashes: string[] = [];
     const seasonHits = new Map<number, number>();
+    const retag = new Map<number, string[]>();
+    if (auto) rep.autoSplit = {};
     const knownActs = new Set((await d.all<{ hash: string }>('SELECT hash FROM activities WHERE team_id = ?', teamId)).map(r => r.hash));
     const touched = new Set<number>(), seenThisUpload = new Set<number>();
     const pendingActs: Param[][] = [];
@@ -57,6 +63,8 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       rep.maskedInText += r.masked;
       r.warnings.forEach(w => rep.warnings.push({ row: r.rowIndex + 1, msg: w }));
       let cid: number | undefined;
+      const pid = auto ? auto.programFor(r) : programId;
+      if (auto) { const k = pid ? auto.names.get(pid) ?? String(pid) : '반 미지정'; rep.autoSplit![k] = (rep.autoSplit![k] ?? 0) + 1; }
       // 모집 연도가 다르면 같은 학생이라도 다른 고객으로 본다(2028 모집은 예전 방식 그대로라 기존 자료와 이어짐)
       if (season !== BASE_SEASON) r.identKeys = r.identKeys.map(k => `${k}:S${season}`);
       for (const k of r.identKeys) { cid = ident.get(k); if (cid) break; }
@@ -64,7 +72,7 @@ export async function importRows(teamId: number, userId: number, rows: string[][
         const pseudo = pseudoId(hmac(secret, `${teamId}:${r.identKeys[0]}`));
         cid = await d.insert(`INSERT INTO customers (team_id, pseudo, course, track, gender, school_type, grade, channel, first_counselor, assignee, first_inquiry_date, first_inquiry_estimated, created_upload, program_id, first_program_id, season, updated_at)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, teamId, pseudo, r.course, r.track, r.gender, r.schoolType, r.grade, r.channel, r.firstCounselor, r.assignee,
-          r.firstInquiryDate, r.firstInquiryEstimated ? 1 : 0, uploadId, programId, programId, season, now());
+          r.firstInquiryDate, r.firstInquiryEstimated ? 1 : 0, uploadId, pid, pid, season, now());
         if (r.firstInquiryDate) seasonHits.set(seasonOf(r.firstInquiryDate), (seasonHits.get(seasonOf(r.firstInquiryDate)) ?? 0) + 1);
         rep.customersNew++;
       } else {
@@ -80,7 +88,9 @@ export async function importRows(teamId: number, userId: number, rows: string[][
           better ? r.firstInquiryDate : curD, better ? (r.firstInquiryEstimated ? 1 : 0) : (curEst ? 1 : 0), cid, teamId);
       }
       // 모집반: 고객 행이 지금 들어 있는 시트의 반이 '현재 반'. 다른 반 시트에서 옮겨 왔으면 이동 이력을 남긴다.
-      if (programId && !seenThisUpload.has(cid)) {
+      if (auto) {
+        if (pid) await d.run('UPDATE customers SET program_id = ?, first_program_id = ? WHERE id = ?', pid, pid, cid);
+      } else if (programId && !seenThisUpload.has(cid)) {
         const pc = (await d.get<Row>('SELECT program_id, first_program_id FROM customers WHERE id = ?', cid))!;
         const from = pc.program_id == null ? null : n(pc.program_id);
         if (from && from !== programId) {
@@ -103,9 +113,9 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       seenThisUpload.add(cid); touched.add(cid);
 
       for (const a of r.activities) {
-        if (knownActs.has(a.hash)) { rep.activitiesDuplicate++; dupHashes.push(a.hash); continue; }
+        if (knownActs.has(a.hash)) { rep.activitiesDuplicate++; dupHashes.push(a.hash); if (auto && pid) (retag.get(pid) ?? retag.set(pid, []).get(pid)!).push(a.hash); continue; }
         knownActs.add(a.hash); rep.activitiesInserted++;
-        pendingActs.push([teamId, cid, uploadId, a.date, a.dateInferred ? 1 : 0, a.future ? 1 : 0, a.staff, a.type, a.source, a.text, JSON.stringify(a.segments), a.hash]);
+        pendingActs.push([teamId, cid, uploadId, a.date, a.dateInferred ? 1 : 0, a.future ? 1 : 0, a.staff, a.type, a.source, a.text, JSON.stringify(a.segments), a.hash, auto ? pid : null]);
       }
       await flush(d, pendingIdents, pendingActs, 150);
       await applyStatus(d, teamId, cid, r.statusType, r.statusRaw, r.statusDate, `upload:${uploadId}`, rep);
@@ -114,6 +124,11 @@ export async function importRows(teamId: number, userId: number, rows: string[][
     }
     await flush(d, pendingIdents, pendingActs, 0);
     // 모집반 기능 이전에(반 지정 없이) 올린 같은 상담 기록은 이번 반으로 넘겨받는다 — 기존 자료를 지우지 않고 반별로 나눌 수 있게
+    // 자동 나누기: 이미 있던 같은 상담 기록도 이번에 정한 반으로 바꾼다(문의·등록 모두 그 반)
+    for (const [pid, hs] of retag) for (let i = 0; i < hs.length; i += 400) {
+      const b = hs.slice(i, i + 400);
+      await d.run(`UPDATE activities SET program_id = ? WHERE team_id = ? AND hash IN (${b.map(() => '?').join(',')})`, pid, teamId, ...b);
+    }
     if (programId && dupHashes.length) {
       for (let i = 0; i < dupHashes.length; i += 400) {
         const b = dupHashes.slice(i, i + 400);
@@ -155,8 +170,8 @@ async function flush(d: Db, idents: Param[][], acts: Param[][], min: number) {
   }
   while (acts.length && acts.length >= Math.max(min, 1)) {
     const b = acts.splice(0, 200);
-    await d.run(`INSERT INTO activities (team_id, customer_id, upload_id, date, date_inferred, future, staff, type, source, text, segments_json, hash)
-      VALUES ${b.map(() => '(?,?,?,?,?,?,?,?,?,?,?,?)').join(',')} ON CONFLICT DO NOTHING`, ...b.flat());
+    await d.run(`INSERT INTO activities (team_id, customer_id, upload_id, date, date_inferred, future, staff, type, source, text, segments_json, hash, program_id)
+      VALUES ${b.map(() => '(?,?,?,?,?,?,?,?,?,?,?,?,?)').join(',')} ON CONFLICT DO NOTHING`, ...b.flat());
   }
 }
 
