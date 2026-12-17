@@ -3,7 +3,7 @@ import { db, audit, requireSecret, now, Db, Row, Param } from './db';
 import { FieldKey, PII_FIELDS, fieldLabel } from '../engine/fields';
 import { normalizeRow, NormRecord, ActType } from '../engine/normalize';
 import { pseudoId, hmac } from '../engine/pii';
-import { addDays, todayKST } from '../engine/dates';
+import { addDays, todayKST, BASE_SEASON, seasonOf } from '../engine/dates';
 import type { Ctx, Cust, Act } from '../engine/analyze';
 import { DEFAULT_COMPETITORS } from '../engine/lexicon';
 
@@ -31,12 +31,12 @@ export function normalizeAll(rows: string[][], mapping: FieldKey[], ref: string)
 
 const n = (v: unknown) => Number(v ?? 0);
 
-export async function importRows(teamId: number, userId: number, rows: string[][], mapping: FieldKey[], ref: string, source: string, programId: number | null = null): Promise<ImportReport> {
+export async function importRows(teamId: number, userId: number, rows: string[][], mapping: FieldKey[], ref: string, source: string, programId: number | null = null, season: number = BASE_SEASON): Promise<ImportReport> {
   const { recs, skipped } = normalizeAll(rows, mapping, ref);
   const secret = requireSecret('HMAC_SECRET');
   return (await db()).tx(async d => {
-    const uploadId = await d.insert('INSERT INTO uploads (team_id, user_id, source, row_count, ref_date, mapping_json, program_id, created_at) VALUES (?,?,?,?,?,?,?,?)',
-      teamId, userId, source, rows.length, ref, JSON.stringify(mapping), programId, now());
+    const uploadId = await d.insert('INSERT INTO uploads (team_id, user_id, source, row_count, ref_date, mapping_json, program_id, season, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      teamId, userId, source, rows.length, ref, JSON.stringify(mapping), programId, season, now());
     const rep: ImportReport = {
       uploadId, rowsRead: rows.length, rowsSkipped: skipped, customersNew: 0, customersUpdated: 0, duplicateRowsMerged: 0,
       activitiesInserted: 0, activitiesDuplicate: 0, statusChanges: 0, dncBlocked: 0, dncNew: 0,
@@ -47,6 +47,7 @@ export async function importRows(teamId: number, userId: number, rows: string[][
     // 왕복 횟수를 줄이려고 팀의 식별 해시·기존 활동 해시를 한 번에 읽는다
     const ident = new Map((await d.all<{ ident_hash: string; customer_id: number }>('SELECT ident_hash, customer_id FROM identifiers WHERE team_id = ?', teamId)).map(r => [r.ident_hash, n(r.customer_id)]));
     const dupHashes: string[] = [];
+    const seasonHits = new Map<number, number>();
     const knownActs = new Set((await d.all<{ hash: string }>('SELECT hash FROM activities WHERE team_id = ?', teamId)).map(r => r.hash));
     const touched = new Set<number>(), seenThisUpload = new Set<number>();
     const pendingActs: Param[][] = [];
@@ -56,12 +57,15 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       rep.maskedInText += r.masked;
       r.warnings.forEach(w => rep.warnings.push({ row: r.rowIndex + 1, msg: w }));
       let cid: number | undefined;
+      // 모집 연도가 다르면 같은 학생이라도 다른 고객으로 본다(2028 모집은 예전 방식 그대로라 기존 자료와 이어짐)
+      if (season !== BASE_SEASON) r.identKeys = r.identKeys.map(k => `${k}:S${season}`);
       for (const k of r.identKeys) { cid = ident.get(k); if (cid) break; }
       if (!cid) {
         const pseudo = pseudoId(hmac(secret, `${teamId}:${r.identKeys[0]}`));
-        cid = await d.insert(`INSERT INTO customers (team_id, pseudo, course, track, gender, school_type, grade, channel, first_counselor, assignee, first_inquiry_date, first_inquiry_estimated, created_upload, program_id, first_program_id, updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, teamId, pseudo, r.course, r.track, r.gender, r.schoolType, r.grade, r.channel, r.firstCounselor, r.assignee,
-          r.firstInquiryDate, r.firstInquiryEstimated ? 1 : 0, uploadId, programId, programId, now());
+        cid = await d.insert(`INSERT INTO customers (team_id, pseudo, course, track, gender, school_type, grade, channel, first_counselor, assignee, first_inquiry_date, first_inquiry_estimated, created_upload, program_id, first_program_id, season, updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, teamId, pseudo, r.course, r.track, r.gender, r.schoolType, r.grade, r.channel, r.firstCounselor, r.assignee,
+          r.firstInquiryDate, r.firstInquiryEstimated ? 1 : 0, uploadId, programId, programId, season, now());
+        if (r.firstInquiryDate) seasonHits.set(seasonOf(r.firstInquiryDate), (seasonHits.get(seasonOf(r.firstInquiryDate)) ?? 0) + 1);
         rep.customersNew++;
       } else {
         if (seenThisUpload.has(cid)) rep.duplicateRowsMerged++; else if (!touched.has(cid)) rep.customersUpdated++;
@@ -119,6 +123,12 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       }
     }
     for (const cid of touched) await refreshDates(d, teamId, cid);
+    // 상담일 대부분이 고른 모집 연도 밖이면 알림(예: 전년도 파일을 올해로 올린 경우)
+    const totalHits = [...seasonHits.values()].reduce((a, b) => a + b, 0), inSeason = seasonHits.get(season) ?? 0;
+    if (totalHits >= 5 && inSeason / totalHits < 0.5) {
+      const top = [...seasonHits.entries()].sort((a, b) => b[1] - a[1])[0];
+      rep.warnings.unshift({ row: 0, msg: `새 고객 ${totalHits}명 중 ${inSeason}명만 ${season} 모집 기간(${season - 2}.11~${season - 1}.10) 상담일입니다. 가장 많은 것은 ${top[0]} 모집(${top[1]}명) — 모집 연도를 잘못 고르지 않았는지 확인하세요` });
+    }
 
     const actual = n((await d.get<Row>('SELECT COUNT(*) AS n FROM activities WHERE team_id = ? AND upload_id = ?', teamId, uploadId))!.n);
     const custTotal = n((await d.get<Row>('SELECT COUNT(*) AS n FROM customers WHERE team_id = ?', teamId))!.n);
@@ -216,6 +226,7 @@ export async function loadCtx(teamId: number): Promise<Ctx> {
     course: String(r.course ?? ''), recontactKind: String(r.recontact_kind ?? ''), regType: String(r.reg_type ?? ''),
     recontactRounds: [r.recontact1, r.recontact2, r.recontact3].map(v => (v as string) ?? null),
     programId: r.program_id == null ? null : n(r.program_id), firstProgramId: r.first_program_id == null ? null : n(r.first_program_id),
+    season: r.season == null ? BASE_SEASON : n(r.season),
   }));
   // 상담 기록의 반 = 그 기록이 처음 올라온 업로드의 반(행을 다른 반 시트로 옮겨도 바뀌지 않음)
   const activities: Act[] = (await d.all<Row>('SELECT a.customer_id, a.date, a.type, a.staff, a.source, a.text, a.segments_json, COALESCE(a.program_id, u.program_id) AS program_id FROM activities a LEFT JOIN uploads u ON u.id = a.upload_id WHERE a.team_id = ?', teamId)).map(r => ({
@@ -265,7 +276,9 @@ export async function purgeExpired(teamId: number, today = todayKST(), userId: n
   return (await db()).tx(async d => {
     const t = (await d.get<Row>('SELECT retention_days FROM teams WHERE id = ?', teamId))!;
     const cutoff = addDays(today, -n(t.retention_days));
-    const old = await d.all<Row>("SELECT id, dnc FROM customers WHERE team_id = ? AND COALESCE(last_activity_date, first_inquiry_date, substr(updated_at,1,10)) < ?", teamId, cutoff);
+    // 올해·전년 모집 연도 자료는 2개년 비교에 쓰이므로 보존기간이 지나도 지우지 않는다
+    const keepFrom = seasonOf(today) - 1;
+    const old = await d.all<Row>("SELECT id, dnc FROM customers WHERE team_id = ? AND COALESCE(last_activity_date, first_inquiry_date, substr(updated_at,1,10)) < ? AND COALESCE(season, ?) < ?", teamId, cutoff, BASE_SEASON, keepFrom);
     let removed = 0, scrubbed = 0;
     for (const c of old) {
       if (n(c.dnc)) {

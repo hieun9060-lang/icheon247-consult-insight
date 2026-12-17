@@ -1,6 +1,7 @@
 import { pageUser } from '../../../lib/server/page';
 import { db } from '../../../lib/server/db';
-import { currentProgram, listPrograms } from '../../../lib/server/programs';
+import { currentProgram, listPrograms, currentSeasonMode } from '../../../lib/server/programs';
+import { BASE_SEASON } from '../../../lib/engine/dates';
 import { ACT_LABEL, ActType } from '../../../lib/engine/normalize';
 import Link from 'next/link';
 
@@ -12,13 +13,15 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   if (st === 'dnc') where.push('dnc = 1'); else if (st) { where.push('current_status = ?'); args.push(st); }
   if (q) { where.push('pseudo LIKE ?'); args.push(`%${q}%`); }
   const program = await currentProgram(u.teamId);
+  const { season } = await currentSeasonMode();
+  where.push('COALESCE(season, ?) = ?'); args.push(BASE_SEASON, season);
   const names = new Map((await listPrograms(u.teamId, true)).map(p => [p.id, p.name]));
   // 반을 고르면: 지금 그 반 시트에 있거나, 그 반 시트로 올린 기록이 있는 고객
   if (program) { where.push('(program_id = ? OR id IN (SELECT a.customer_id FROM activities a LEFT JOIN uploads up ON up.id = a.upload_id WHERE a.team_id = ? AND COALESCE(a.program_id, up.program_id) = ?))'); args.push(program.id, u.teamId, program.id); }
   const rows = await (await db()).all(`SELECT id, pseudo, channel, program_id, current_status, current_status_raw, first_inquiry_date, first_inquiry_estimated, last_activity_date, dnc, last_upload_id, last_row FROM customers WHERE ${where.join(' AND ')} ORDER BY last_activity_date DESC NULLS LAST LIMIT 300`, ...args) as Record<string, string | number | null>[];
   return (
     <>
-      <h1>고객 · 상태 이력{program ? ` — ${program.name}` : ''}</h1>
+      <h1>고객 · 상태 이력 — {season} 모집{program ? ` · ${program.name}` : ''}</h1>
       <p className="sub">이름·연락처 없이 가명 ID로만 표시합니다. 원본 상담일지에서 찾을 때는 ‘업로드# / 데이터 행’을 쓰세요.</p>
       <form className="row card noprint" style={{ padding: 12 }}>
         <input name="q" placeholder="가명 ID (C-…)" defaultValue={sp.q ?? ''} />

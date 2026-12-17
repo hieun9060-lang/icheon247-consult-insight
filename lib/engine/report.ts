@@ -2,7 +2,8 @@ import { period, periodSeries, cumulative, insights, followUps, Ctx, MIN_N } fro
 import { recontactAnalysis, OUTCOMES } from './recontact';
 import { conceptsIn } from './text';
 import { DEFAULT_CONCEPTS } from './lexicon';
-import { addDays, Unit, UNIT_WORDS, shiftPeriod } from './dates';
+import { addDays, Unit, UNIT_WORDS, shiftPeriod, lastYearSame } from './dates';
+import { yearCumulativeCompare } from './seasons';
 import { intentsInRange } from './intents';
 
 type Rate = { num: number; den: number; pct: number | null; small: boolean };
@@ -42,7 +43,7 @@ export function weekQuestions(ctx: Ctx, from: string, to: string, perTopic = 3) 
 }
 
 export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [], withEvidence = true, notes: ReportNotes = {}, actions: ActionRow[] = [], today?: string, unit: Unit = 'week',
-  extra: { scopeName?: string; programRows?: { name: string; m: { newInquiries: number; activeCustomers: number; visit_booked: number; visited: number; registered: number; recontact: number }; moves: { out: number; outRegistered: number; in: number }; topQuestions: string[] }[] } = {}) {
+  extra: { scopeName?: string; prevCtx?: Ctx; season?: number; programRows?: { name: string; m: { newInquiries: number; activeCustomers: number; visit_booked: number; visited: number; registered: number; recontact: number }; moves: { out: number; outRegistered: number; in: number }; topQuestions: string[] }[] } = {}) {
   const W = UNIT_WORDS[unit];
   const w = period(ctx, unit, anyDate);
   const c = cumulative(ctx);
@@ -98,9 +99,12 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
 
   // 1. 주요 실적
   L.push('## 1. 주요 실적', '');
-  L.push(`| 지표 | ${W.cur} | ${W.prev} | 증감 | ${W.avg} |`, '|---|---:|---:|---:|---:|');
+  // 2개년 비교: 전년 모집 연도의 같은 시점 기간
+  const ly = extra.prevCtx ? period(extra.prevCtx, unit, lastYearSame(unit, anyDate)) : null;
+  if (ly) L.push(`| 지표 | ${W.cur} | ${W.prev} | 증감 | ${W.avg} | 전년 동기(${ly.label}) | 전년 대비 |`, '|---|---:|---:|---:|---:|---:|---:|');
+  else L.push(`| 지표 | ${W.cur} | ${W.prev} | 증감 | ${W.avg} |`, '|---|---:|---:|---:|---:|');
   const rows: [string, keyof typeof cur][] = [['신규 문의 고객', 'newInquiries'], ['상담한 고객', 'activeCustomers'], ['방문 예약', 'visit_booked'], ['방문 완료', 'visited'], ['접수', 'applied'], ['등록', 'registered'], ['환불·취소', 'refunded'], ['재컨택', 'recontact'], ['부재', 'no_answer']];
-  for (const [l, k] of rows) L.push(`| ${l} | ${cur[k]} | ${prv[k]} | ${arrow(w.delta[k])} | ${avg4(k)} |`);
+  for (const [l, k] of rows) L.push(`| ${l} | ${cur[k]} | ${prv[k]} | ${arrow(w.delta[k])} | ${avg4(k)} |${ly ? ` ${ly.current[k]} | ${arrow(cur[k] - ly.current[k])} |` : ''}`);
   L.push('');
   // 전환율은 같은 고객 집단(최초 문의 시점 기준)으로 계산 — 주 단위 건수끼리 나누면 100%를 넘을 수 있음
   const cohort = (from: string, to: string) => {
@@ -210,6 +214,23 @@ export function directorReport(ctx: Ctx, anyDate: string, guides: GuideRow[] = [
   L.push('');
 
   // 부록
+  // 2개년 비교 요약(비교 모드에서만)
+  if (extra.prevCtx && extra.season) {
+    const cs = extra.season, ps = cs - 1;
+    const y = yearCumulativeCompare(ctx, extra.prevCtx, today && today < w.weekEnd ? today : w.weekEnd, cs);
+    const pc = (c: number, p: number) => (p ? `${c - p >= 0 ? '+' : ''}${Math.round(((c - p) / p) * 1000) / 10}%` : c ? '새로 생김' : '–');
+    L.push(`## 7. 2개년 비교 — ${cs} 모집 vs ${ps} 모집 (같은 시점까지 누적)`, '');
+    L.push(`- 기준: ${cs} 모집 ${cs - 2}-11-01 ~ ${y.today} / ${ps} 모집 ${ps - 2}-11-01 ~ ${y.prevDay}`, '');
+    L.push(`| 단계 | ${cs} 모집 | ${ps} 모집 | 증감 | 증감률 |`, '|---|---:|---:|---:|---:|');
+    for (const f of y.funnel) L.push(`| ${f.label} | ${f.cur} | ${f.prev} | ${arrow(f.cur - f.prev)} | ${pc(f.cur, f.prev)} |`);
+    const up = y.intents.filter(i => i.cur > i.prev).sort((a, b) => (b.cur - b.prev) - (a.cur - a.prev)).slice(0, 3);
+    const down = y.intents.filter(i => i.cur < i.prev).sort((a, b) => (a.cur - a.prev) - (b.cur - b.prev)).slice(0, 3);
+    L.push('');
+    if (up.length) L.push(`- 전년보다 늘어난 고객 질문·고민: ${up.map(i => `${i.label} ${i.prev}→${i.cur}명`).join(', ')}`);
+    if (down.length) L.push(`- 전년보다 줄어든 고객 질문·고민: ${down.map(i => `${i.label} ${i.prev}→${i.cur}명`).join(', ')}`);
+    L.push('', '> 같은 학생도 모집 연도가 다르면 따로 셉니다. 전년 재컨택은 시트에 남은 값 기준이라 참고용입니다.', '');
+  }
+
   L.push('## 부록 A. 누적 세부', '');
   L.push('### 상담 구분(전화·방문·온라인)별', '', '| 상담 구분 | 고객 | 방문 | 등록 | 등록률 |', '|---|---:|---:|---:|---|');
   for (const b of c.byChannel) L.push(`| ${b.key} | ${b.customers} | ${b.visited} | ${b.registered} | ${fmtRate(b.regRate)} |`);

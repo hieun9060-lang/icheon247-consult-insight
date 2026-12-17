@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireUser } from '../../../lib/server/auth';
-import { listPrograms, PROGRAM_COOKIE } from '../../../lib/server/programs';
+import { listPrograms, PROGRAM_COOKIE, SEASON_COOKIE } from '../../../lib/server/programs';
 
 export const runtime = 'nodejs';
 
@@ -8,6 +8,15 @@ export const runtime = 'nodejs';
 export async function GET(req: Request) {
   const u = await requireUser();
   const url = new URL(req.url);
+  const ck = { httpOnly: true, sameSite: 'strict' as const, secure: url.protocol === 'https:', path: '/', maxAge: 60 * 60 * 24 * 180 };
+  // 모집 연도 선택(?season=2027 | cmp)
+  const season = url.searchParams.get('season');
+  if (season !== null) {
+    const back0 = url.searchParams.get('back') ?? '/dashboard';
+    const res0 = NextResponse.redirect(new URL(back0.startsWith('/') && !back0.startsWith('//') ? back0 : '/dashboard', url.origin), 303);
+    if (season === 'cmp' || /^20\d\d$/.test(season)) res0.cookies.set(SEASON_COOKIE, season, ck); else res0.cookies.delete(SEASON_COOKIE);
+    return res0;
+  }
   const id = Number(url.searchParams.get('id') ?? 0);
   const back = url.searchParams.get('back') ?? '/dashboard';
   const safeBack = back.startsWith('/') && !back.startsWith('//') ? back : '/dashboard';

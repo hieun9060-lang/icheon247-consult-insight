@@ -139,7 +139,9 @@ describe('삭제 정책·연락금지 해제', () => {
   });
   it('보존기간 경과 삭제', async () => {
     await D.run('UPDATE teams SET retention_days = 30 WHERE id = ?', A);
-    const r = await purgeExpired(A, '2027-06-01');
+    // 올해·전년 모집 연도 자료는 2개년 비교용으로 보존
+    expect((await purgeExpired(A, '2027-06-01')).customersDeleted).toBe(0);
+    const r = await purgeExpired(A, '2029-12-01');
     expect(r.customersDeleted).toBe(120);
   });
 });

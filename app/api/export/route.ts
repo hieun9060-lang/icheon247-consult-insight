@@ -4,7 +4,7 @@ import { programCompare } from '../../../lib/engine/programs';
 import { directorReport, toCsv, mdToHtml, fmtRate } from '../../../lib/engine/report';
 import { periodSeries, cumulative, followUps } from '../../../lib/engine/analyze';
 import { listGuides, listActions, getReportNotes } from '../../../lib/server/guides';
-import { todayKST, weekStart, addDays, asUnit, periodStart, UNIT_WORDS } from '../../../lib/engine/dates';
+import { todayKST, weekStart, addDays, asUnit, periodStart, UNIT_WORDS, seasonOf, seasonEnd, BASE_SEASON } from '../../../lib/engine/dates';
 import { noteKey } from '../../../lib/server/page';
 import { audit, db } from '../../../lib/server/db';
 import { intentsInRange } from '../../../lib/engine/intents';
@@ -20,16 +20,18 @@ export async function GET(req: Request) {
     const kind = url.searchParams.get('kind') ?? '';
     const wk = url.searchParams.get('date') ?? url.searchParams.get('week');
     const unit = asUnit(url.searchParams.get('unit'));
-    const date = wk && /^\d{4}-\d{2}-\d{2}$/.test(wk) ? wk : todayKST();
+    const date0 = wk && /^\d{4}-\d{2}-\d{2}$/.test(wk) ? wk : todayKST();
     const u = await requireUser(kind === 'followups-csv' ? 'view_customers' : 'export');
-    const { ctx, full, program, programs } = await loadScope(u.teamId);
-    const pid = program?.id ?? null, pname = program?.name ?? '전체';
+    const { ctx, full, program, programs, prev, season, compare } = await loadScope(u.teamId);
+    const date = wk ? date0 : seasonOf(date0) === season ? date0 : seasonEnd(season);
+    const pid = program?.id ?? null, pname = `${season}모집${compare ? '_2개년비교' : ''}_${program?.name ?? '전체'}`;
+    const nk = (compare ? 'Y2|' : season !== BASE_SEASON ? `S${season}|` : '') + noteKey(unit, periodStart(unit, date), pid);
     audit(u.teamId, u.id, 'export', { kind, date });
     switch (kind) {
       case 'report-md': case 'report-html': {
         const acts = (await listActions(u.teamId)).map(a => ({ title: String(a.title), owner: a.owner as string, due: a.due as string, status: String(a.status) }));
-        const md = directorReport(ctx, date, await listGuides(u.teamId, pid), true, await getReportNotes(u.teamId, noteKey(unit, periodStart(unit, date), pid)), acts, todayKST(), unit,
-          { scopeName: pname, programRows: program ? undefined : programCompare(full, programs, unit, date) }).markdown;
+        const md = directorReport(ctx, date, await listGuides(u.teamId, pid), true, await getReportNotes(u.teamId, nk), acts, todayKST(), unit,
+          { scopeName: `${season} 모집${compare ? ` vs ${season - 1} 모집` : ''} · ${program?.name ?? '전체'}`, programRows: program ? undefined : programCompare(full, programs, unit, date), prevCtx: prev ?? undefined, season }).markdown;
         return kind === 'report-md' ? file(md, `보고서_${pname}_${UNIT_WORDS[unit].name}_${date}.md`, 'text/markdown') : file(mdToHtml(md, `보고서 ${date}`), `보고서_${pname}_${UNIT_WORDS[unit].name}_${date}.html`, 'text/html');
       }
       case 'weekly-csv': {

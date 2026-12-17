@@ -9,6 +9,8 @@ import { parseInput } from '../lib/engine/parse';
 import { autoMap } from '../lib/engine/mapping';
 import { followUps, cumulative } from '../lib/engine/analyze';
 import { scopeCtx, programCumulative, moveStats } from '../lib/engine/programs';
+import { seasonCtx, yearPeriodCompare, yearCumulativeCompare, untilCtx } from '../lib/engine/seasons';
+import { seasonOf, lastYearSame } from '../lib/engine/dates';
 
 const REF = '2026-12-06';
 let T: number, U: number, rows: string[][], header: string[] | null;
@@ -72,6 +74,24 @@ describe('모집반(반별 시트) 업로드', () => {
     expect(scopeCtx(ctx, P2[0].id, names).customers).toHaveLength(12);
     expect(cumulative(ctx).customers).toBe(20);
     expect(programCumulative(ctx, P2).unassigned).toBe(8);
+  });
+  it('모집 연도: 11월~다음 해 10월, 연도가 다르면 같은 학생도 따로 세고 같은 시점끼리 비교한다', async () => {
+    expect(seasonOf('2026-11-01')).toBe(2028); expect(seasonOf('2026-10-31')).toBe(2027); expect(seasonOf('2025-11-15')).toBe(2027);
+    expect(lastYearSame('week', '2026-12-14')).toBe('2025-12-15'); expect(lastYearSame('month', '2026-12-09')).toBe('2025-12-01');
+    const T3 = await createTeam('2개년'); const U3 = await createUser(T3, 'y@test.local', '관리자', 'admin', 'Passw0rd!!');
+    const P3 = await listPrograms(T3); const m = autoMap(rows, header).mapping;
+    await importRows(T3, U3, rows.slice(0, 30), m, REF, 'tsv', P3[0].id, 2028);
+    const r = await importRows(T3, U3, rows.slice(0, 30), m, REF, 'tsv', P3[0].id, 2027); // 같은 행을 전년도로 → 따로 셈
+    expect(r.customersNew).toBe(30);
+    const ctx = await loadCtx(T3);
+    const a = seasonCtx(ctx, 2028), b = seasonCtx(ctx, 2027);
+    expect(a.customers).toHaveLength(30); expect(b.customers).toHaveLength(30);
+    expect(r.warnings.some(w => w.msg.includes('모집 연도를 잘못'))).toBe(true);
+    const y = yearPeriodCompare(a, b, 'month', '2026-11-20', 2028, P3, a, b);
+    expect(y.rows.find(x => x.key === 'newInquiries')).toBeDefined();
+    expect(y.programRows).toHaveLength(3);
+    const c = yearCumulativeCompare(a, b, '2026-12-06', 2028, P3, a, b);
+    expect(c.funnel[0].cur).toBe(untilCtx(a, '2026-12-06').customers.length);
   });
   it('응대 문구: 반 전용 문구가 공통 문구를 대신한다', async () => {
     const d = await getDb();

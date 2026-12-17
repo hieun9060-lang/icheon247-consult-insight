@@ -21,9 +21,10 @@ export function BarList({ items, unit = '명', empty = '데이터 없음' }: { i
   );
 }
 
-export function Trend({ points, title, highlight }: { points: { label: string; value: number }[]; title: string; highlight?: number }) {
+/** compare: 같은 칸 수의 비교 계열(예: 전년 같은 시점). 회색 점선으로 겹쳐 그리고 범례를 붙인다 */
+export function Trend({ points, title, highlight, compare, legend }: { points: { label: string; value: number }[]; title: string; highlight?: number; compare?: number[]; legend?: [string, string] }) {
   const W = 520, H = 170, P = { l: 30, r: 12, t: 12, b: 34 };
-  const max = Math.max(1, ...points.map(p => p.value));
+  const max = Math.max(1, ...points.map(p => p.value), ...(compare ?? []));
   const nice = Math.ceil(max / 5) * 5 || 5;
   const x = (i: number) => P.l + (i * (W - P.l - P.r)) / Math.max(1, points.length - 1);
   const y = (v: number) => H - P.b - (v / nice) * (H - P.t - P.b);
@@ -31,12 +32,17 @@ export function Trend({ points, title, highlight }: { points: { label: string; v
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${x(i)},${y(p.value)}`).join(' ');
   return (
     <figure style={{ margin: 0 }}>
-      <figcaption style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>{title}</figcaption>
+      <figcaption style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>{title}
+        {compare && legend && <span style={{ fontWeight: 400, fontSize: 12, color: '#6b6b6b', marginLeft: 10 }}>
+          <svg width="18" height="8" aria-hidden="true"><line x1="0" x2="18" y1="4" y2="4" stroke="var(--series-1)" strokeWidth="2" /></svg> {legend[0]}
+          <svg width="18" height="8" aria-hidden="true" style={{ marginLeft: 10 }}><line x1="0" x2="18" y1="4" y2="4" stroke="#9a9a9a" strokeWidth="2" strokeDasharray="4 3" /></svg> {legend[1]}</span>}
+      </figcaption>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={title} onMouseLeave={() => setHover(null)}>
         {[0, .5, 1].map(f => (
           <g key={f}><line x1={P.l} x2={W - P.r} y1={y(nice * f)} y2={y(nice * f)} stroke="#ececec" />
             <text x={P.l - 6} y={y(nice * f) + 4} fontSize="10" textAnchor="end" fill="#8a8a8a">{Math.round(nice * f)}</text></g>
         ))}
+        {compare && <path d={compare.map((v, i) => `${i ? 'L' : 'M'}${x(i)},${y(v)}`).join(' ')} fill="none" stroke="#9a9a9a" strokeWidth="2" strokeDasharray="4 3" />}
         <path d={d} fill="none" stroke="var(--series-1)" strokeWidth="2" />
         {points.map((p, i) => (
           <g key={i}>
@@ -48,9 +54,10 @@ export function Trend({ points, title, highlight }: { points: { label: string; v
         {hover != null && (
           <g pointerEvents="none">
             <line x1={x(hover)} x2={x(hover)} y1={P.t} y2={H - P.b} stroke="#bdbdbd" strokeDasharray="3 3" />
-            <rect x={Math.min(x(hover) + 8, W - 150)} y={P.t} width="140" height="34" rx="6" fill="#191919" />
+            <rect x={Math.min(x(hover) + 8, W - 150)} y={P.t} width="140" height={compare ? 48 : 34} rx="6" fill="#191919" />
             <text x={Math.min(x(hover) + 16, W - 142)} y={P.t + 14} fontSize="10" fill="#cfcfcf">{points[hover].label}</text>
-            <text x={Math.min(x(hover) + 16, W - 142)} y={P.t + 27} fontSize="12" fill="#fff" fontWeight="600">{points[hover].value}</text>
+            <text x={Math.min(x(hover) + 16, W - 142)} y={P.t + 27} fontSize="12" fill="#fff" fontWeight="600">{compare && legend ? `${legend[0]} ` : ''}{points[hover].value}</text>
+            {compare && legend && <text x={Math.min(x(hover) + 16, W - 142)} y={P.t + 41} fontSize="11" fill="#cfcfcf">{legend[1]} {compare[hover] ?? '–'}</text>}
           </g>
         )}
       </svg>

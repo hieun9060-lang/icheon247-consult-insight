@@ -10,6 +10,8 @@ export interface Cust {
   currentStatus: ActType; currentStatusRaw: string; dnc: boolean; nextContactDate?: string | null; recontactRounds?: (string | null)[];
   /** 모집반: 현재 반(행이 들어 있는 시트) · 처음 들어온 반 · 반별 화면에서 다른 반으로 옮겨 간/옮겨 온 경우의 반 이름 */
   programId?: number | null; firstProgramId?: number | null; movedTo?: string; movedFrom?: string;
+  /** 모집 연도(2028 = 2026.11~2027.10) */
+  season?: number;
 }
 export interface Act { customerId: number; date: string | null; type: ActType; staff: string; source: string; text: string; segments: Segment[]; programId?: number | null }
 export interface Move { customerId: number; from: number | null; to: number; date: string | null }

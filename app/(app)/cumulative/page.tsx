@@ -1,5 +1,8 @@
 import { pageUser } from '../../../lib/server/page';
 import { loadScope } from '../../../lib/server/programs';
+import { yearCumulativeCompare } from '../../../lib/engine/seasons';
+import { YearCumulativeCard } from '../../../components/YearCompare';
+import { todayKST } from '../../../lib/engine/dates';
 import { programCumulative } from '../../../lib/engine/programs';
 import { ProgramCumulativeCard } from '../../../components/Programs';
 import { cumulative, MIN_N } from '../../../lib/engine/analyze';
@@ -19,12 +22,12 @@ function Breakdown({ title, rows }: { title: string; rows: B }) {
 }
 export default async function Cumulative() {
   const u = await pageUser();
-  const { ctx, full, program, programs } = await loadScope(u.teamId);
+  const { ctx, full, program, programs, prev, prevFull, season, compare } = await loadScope(u.teamId);
   const c = cumulative(ctx);
   const moved = ctx.customers.filter(x => x.movedTo).length, came = ctx.customers.filter(x => x.movedFrom).length;
   return (
     <>
-      <h1>{program ? `${program.name} 누적 현황` : '전체 누적 현황'}</h1>
+      <h1>{season} 모집 · {program ? `${program.name} 누적 현황` : '전체 누적 현황'}</h1>
       <p className="sub">{program ? `${program.name} 시트로 올린 상담 기록 기준` : '모든 모집반을 합친 기록 기준(같은 고객은 한 번만)'} · {c.range.from ?? '불명'} ~ {c.range.to ?? '불명'} · 날짜 불명 기록 {c.range.undated}건 · 주차별 수치와 섞지 않음</p>
       <div className="grid g5">
         <Kpi label="누적 문의 고객" value={c.customers} />
@@ -34,6 +37,7 @@ export default async function Cumulative() {
         <Kpi label="재컨택 금지(보호)" value={c.dnc} />
       </div>
       {program && (moved > 0 || came > 0) && <p className="note section">다른 반으로 옮겨 간 고객 {moved}명(현재 상태에 ‘○○으로 이동’으로 표시) · 다른 반에서 옮겨 온 고객 {came}명.</p>}
+      {compare && prev && <YearCumulativeCard d={yearCumulativeCompare(ctx, prev, todayKST(), season, program ? undefined : programs, full, prevFull ?? undefined)} curSeason={season} scopeName={program?.name ?? '전체'} />}
       {!program && <ProgramCumulativeCard data={programCumulative(full, programs)} />}
       <div className="grid g2 section">
         <div className="card"><h2>단계별 고객 수 (한 번이라도 도달)</h2><BarList items={c.funnel.map(f => ({ label: f.label, value: f.n }))} />

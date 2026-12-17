@@ -6,6 +6,7 @@ import { db, now, Row } from './db';
 export type Program = { id: number; name: string; sort: number; active: boolean };
 export const DEFAULT_PROGRAMS = ['프리조기선발반', '조기선발반', '재수정규반'];
 export const PROGRAM_COOKIE = 'ci_prog';
+export const SEASON_COOKIE = 'ci_season';
 
 const n = (v: unknown) => Number(v ?? 0);
 
@@ -33,13 +34,33 @@ export async function currentProgram(teamId: number): Promise<Program | null> {
   return (await listPrograms(teamId)).find(p => p.id === v) ?? null;
 }
 
-/** 화면용 데이터: 고른 모집반이 있으면 그 반으로 좁힌 ctx, 없으면 전체. full 은 반별 비교용 전체 ctx */
+/** 위쪽에서 고른 모집 연도: 숫자(그 연도만) 또는 'cmp'(올해 vs 전년). 기본은 오늘이 속한 모집 연도 */
+export async function currentSeasonMode(): Promise<{ season: number; compare: boolean }> {
+  const { seasonOf } = await import('../engine/dates');
+  const { todayKST } = await import('../engine/dates');
+  const cur = seasonOf(todayKST());
+  const v = (await cookies()).get(SEASON_COOKIE)?.value ?? '';
+  if (v === 'cmp') return { season: cur, compare: true };
+  const n = Number(v);
+  return { season: n >= 2020 && n <= 2100 ? n : cur, compare: false };
+}
+
+/** 화면용 데이터.
+ *  ctx: 고른 모집 연도(비교 모드면 올해) + 고른 모집반으로 좁힌 자료
+ *  prev: 비교 모드일 때 전년 모집 연도 + 같은 모집반 자료
+ *  full / prevFull: 모집반을 좁히기 전(반별 비교 표용) */
 export async function loadScope(teamId: number) {
   const { loadCtx } = await import('./store');
   const { scopeCtx } = await import('../engine/programs');
-  const full = await loadCtx(teamId);
+  const { seasonCtx } = await import('../engine/seasons');
+  const all = await loadCtx(teamId);
   const programs = await listPrograms(teamId);
   const program = await currentProgram(teamId);
+  const { season, compare } = await currentSeasonMode();
   const names = new Map((await listPrograms(teamId, true)).map(p => [p.id, p.name]));
-  return { full, programs, program, names, ctx: program ? scopeCtx(full, program.id, names) : full };
+  const seasons = [...new Set([season, ...all.customers.map(c => c.season ?? 0).filter(Boolean)])].sort((a, b) => b - a);
+  const full = seasonCtx(all, season);
+  const prevFull = compare ? seasonCtx(all, season - 1) : null;
+  const narrow = (c: typeof all) => (program ? scopeCtx(c, program.id, names) : c);
+  return { all, full, prevFull, programs, program, names, season, compare, seasons, ctx: narrow(full), prev: prevFull ? narrow(prevFull) : null };
 }

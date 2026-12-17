@@ -95,3 +95,18 @@ export function periodShort(u: Unit, start: string) {
 }
 /** 받침에 따라 '와/과' */
 export const wa = (word: string) => { const c = word.charCodeAt(word.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? '과' : '와'; };
+
+// ---------- 모집 연도(시즌): 11월 1일 ~ 다음 해 10월 31일 ----------
+/** 앱이 처음 쓰인 모집 연도. 이 연도 고객은 예전 방식 그대로 식별(기존 자료와 이어지도록) */
+export const BASE_SEASON = 2028;
+/** 2026-11-01 ~ 2027-10-31 → 2028 모집 */
+export const seasonOf = (d: string) => +d.slice(0, 4) + (+d.slice(5, 7) >= 11 ? 2 : 1);
+export const seasonStart = (s: number) => `${s - 2}-11-01`;
+export const seasonEnd = (s: number) => `${s - 1}-10-31`;
+export const seasonLabel = (s: number) => `${s} 모집`;
+export const seasonRange = (s: number) => `${s - 2}.11 ~ ${s - 1}.10`;
+/** 전년 같은 시점: 월별은 1년 전 같은 달, 일·주별은 요일을 맞춰 364일 전 */
+export function lastYearSame(u: Unit, d: string) {
+  if (u === 'month') return `${+d.slice(0, 4) - 1}${d.slice(4, 8)}01`;
+  return addDays(d, -364);
+}

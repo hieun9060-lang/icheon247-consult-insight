@@ -1,7 +1,7 @@
 import 'server-only';
 import { redirect } from 'next/navigation';
 import { currentUser, can, Perm, SessionUser } from './auth';
-import { todayKST, asUnit, Unit } from '../engine/dates';
+import { todayKST, asUnit, Unit, seasonOf, seasonEnd } from '../engine/dates';
 
 export async function pageUser(perm?: Perm): Promise<SessionUser> {
   const u = await currentUser();
@@ -23,3 +23,8 @@ export function pickPeriod(sp: Record<string, string | string[] | undefined>) {
 }
 /** 보고서 팀 코멘트 저장 키: 주는 주 시작일 그대로(기존 자료 호환), 일·월은 접두어로 구분 */
 export const noteKey = (unit: Unit, start: string, programId: number | null = null) => `${programId ? `P${programId}|` : ''}${unit === 'week' ? start : `${unit === 'day' ? 'D' : 'M'}:${start}`}`;
+/** 지난 모집 연도를 볼 때 날짜를 따로 고르지 않았으면 그 모집 연도의 마지막 날을 기준으로 */
+export function fitSeasonDate(date: string, season: number, sp: Record<string, string | string[] | undefined>) {
+  if (sp.date || sp.week) return date;
+  return seasonOf(date) === season ? date : seasonEnd(season);
+}
