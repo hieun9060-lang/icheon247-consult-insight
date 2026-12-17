@@ -130,6 +130,38 @@ describe('모집반(반별 시트) 업로드', () => {
     expect(names.get(a4.programId!)).toBe('재수정규반');
     expect(ctx2.activities.filter(a => a.customerId === a4.id).every(a => a.programId === a4.programId)).toBe(true);
   });
+  it('모집 연도 자동 나누기: 날짜로 모집 연도와 반을 함께 정하고, 예전에 다른 연도로 올린 고객은 옮긴다', async () => {
+    const T5 = await createTeam('연도자동'); const U5 = await createUser(T5, 'season-split@test.local', '관리자', 'admin', 'Passw0rd!!');
+    const P5 = await listPrograms(T5);
+    const { programByStarts } = await import('../lib/engine/stats');
+    const { seasonOf } = await import('../lib/engine/dates');
+    const order = P5.map(p => p.id), names = new Map(P5.map(p => [p.id, p.name]));
+    const sb = new Map([[2027, new Map([[P5[0].id, '2025-12-06'], [P5[1].id, '2026-01-03']])], [2028, new Map([[P5[0].id, '2026-12-05'], [P5[1].id, '2027-01-02']])]]);
+    const m = ['customer_id', 'first_inquiry_date', 'student_name', 'parent_phone', 'inquiry_summary', 'register_date'] as const;
+    const rs = [
+      ['B1', '2025-11-20', '가', '010-2222-0001', '비용 문의', ''],            // 2027 · 프리조기
+      ['B2', '2025-12-19', '나', '010-2222-0002', '일정 문의', '2025-12-26'],  // 2027 · 조기
+      ['B3', '2026-03-02', '다', '010-2222-0003', '기숙사 문의', ''],          // 2027 · 재수정규
+      ['B4', '2026-11-10', '라', '010-2222-0004', '수업 문의', ''],            // 2028 · 프리조기
+    ];
+    // 예전처럼 모두 2028로 잘못 올린 상태
+    await importRows(T5, U5, rs, [...m], '2026-11-19', 'tsv', null, 2028);
+    const kd = (rec: import('../lib/engine/normalize').NormRecord) => rec.activities.filter(a => a.type === 'registered' && a.date).map(a => a.date!).sort().pop() ?? rec.firstInquiryDate;
+    const r = await importRows(T5, U5, rs, [...m], '2026-11-19', 'tsv', null, 0, {
+      names, seasonFor: rec => seasonOf(kd(rec)!), programFor: (rec, s) => programByStarts(kd(rec)!, order, sb.get(s)!) });
+    expect(r.seasonSplit).toEqual({ 2027: 3, 2028: 1 });
+    expect(r.seasonMoved).toBe(3);
+    expect(r.autoSplit).toEqual({ '2027 모집 · 프리조기선발반': 1, '2027 모집 · 조기선발반': 1, '2027 모집 · 재수정규반': 1, '2028 모집 · 프리조기선발반': 1 });
+    const ctx = await loadCtx(T5);
+    expect(ctx.customers).toHaveLength(4); // 중복 고객이 생기지 않음
+    expect(ctx.customers.map(c => `${c.season}:${names.get(c.programId!)}`).sort()).toEqual(['2027:재수정규반', '2027:조기선발반', '2027:프리조기선발반', '2028:프리조기선발반']);
+    const acts = ctx.activities.length;
+    // 같은 파일을 다시 올려도 그대로
+    await importRows(T5, U5, rs, [...m], '2026-11-19', 'tsv', null, 0, { names, seasonFor: rec => seasonOf(kd(rec)!), programFor: (rec, s) => programByStarts(kd(rec)!, order, sb.get(s)!) });
+    const ctx2 = await loadCtx(T5);
+    expect(ctx2.customers).toHaveLength(4);
+    expect(ctx2.activities.length).toBe(acts);
+  });
   it('응대 문구: 반 전용 문구가 공통 문구를 대신한다', async () => {
     const d = await getDb();
     await d.run("INSERT INTO guides (team_id, concept, question, answer, program_id, updated_at) VALUES (?, 'intent:cost', '비용 문의', '공통 답', NULL, 'x')", T);

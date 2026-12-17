@@ -30,7 +30,7 @@ export default async function Upload() {
       <div className="card section"><h2>업로드 이력</h2>
         <table className="t"><thead><tr><th>#</th><th>모집 연도</th><th>모집반</th><th>일시(UTC)</th><th>올린 사람</th><th>형식</th><th className="n">행</th><th>기준일</th><th>결과</th><th></th></tr></thead>
           <tbody>{ups.map(x => { const r = x.report_json ? JSON.parse(x.report_json) : null; return (
-            <tr key={x.id}><td>{x.id}</td><td>{x.season ?? BASE_SEASON}</td><td>{x.program_id ? names.get(Number(x.program_id)) ?? '숨긴 반' : <span className="tag warn">미지정</span>}</td><td>{x.created_at}</td><td>{x.name}</td><td>{x.source}</td><td className="n">{x.row_count}</td><td>{x.ref_date}</td>
+            <tr key={x.id}><td>{x.id}</td><td>{x.season == null ? BASE_SEASON : Number(x.season) === 0 ? '자동' : x.season}</td><td>{x.program_id ? names.get(Number(x.program_id)) ?? '숨긴 반' : <span className="tag warn">미지정</span>}</td><td>{x.created_at}</td><td>{x.name}</td><td>{x.source}</td><td className="n">{x.row_count}</td><td>{x.ref_date}</td>
               <td>{r ? `신규 ${r.customersNew} · 갱신 ${r.customersUpdated} · 기록 +${r.activitiesInserted}${r.programMovesIn ? ` · 다른 반에서 이동 ${r.programMovesIn}` : ''}` : ''} {r && (r.verification.ok ? <span className="tag good">검증 통과</span> : <span className="tag bad">검증 불일치</span>)}</td>
               <td>{can(u.role, 'delete_data') && <form action={del} className="row"><input type="hidden" name="id" value={x.id} /><input name="confirm" placeholder="‘삭제’ 입력" size={7} /><button className="btn danger">이 업로드 삭제</button></form>}</td></tr>); })}</tbody></table>
         <p className="note">업로드를 삭제하면 그 업로드로 생긴 상담 기록이 지워지고, 기록이 남지 않은 고객도 삭제됩니다(재컨택 금지 고객은 보호 목록으로 유지).</p>

@@ -28,22 +28,26 @@ export async function POST(req: Request) {
     const prog = programId === -1 ? { id: null as number | null, name: '반 미지정' } : programId === -2 ? { id: null as number | null, name: '개강일 기준 자동 나누기' } : (await listPrograms(u.teamId)).find(p => p.id === programId);
     if (!prog) throw new HttpError(400, '모집반을 선택하세요(이 파일이 어느 반 상담 시트인지)');
     const nowS = seasonOf(todayKST());
+    // 0 = 모집 연도 자동 나누기(여러 모집 연도가 한 시트에 섞인 파일)
     const season = Number(fd.get('season') ?? nowS);
-    if (!(season >= nowS - 3 && season <= nowS + 1)) throw new HttpError(400, '모집 연도를 확인하세요');
-    // 개강일 기준 자동 나누기: 등록한 고객은 (최신) 등록일, 아니면 상담일이 '다음에 개강하는 반'
-    let auto: { programFor: (r: NormRecord) => number | null; names: Map<number, string> } | undefined;
+    const seasonAuto = season === 0;
+    if (!seasonAuto && !(season >= nowS - 3 && season <= nowS + 1)) throw new HttpError(400, '모집 연도를 확인하세요');
+    // 고객마다 기준 날짜 하나: 등록한 고객은 (최신) 등록일, 아니면 상담일(최초 문의일)
+    const keyDate = (r: NormRecord) => r.activities.filter(a => a.type === 'registered' && a.date).map(a => a.date!).sort().pop() ?? r.firstInquiryDate ?? null;
+    const seasonFor = (r: NormRecord) => { const d = keyDate(r); return d ? seasonOf(d) : (seasonAuto ? nowS : season); };
+    // 개강일 기준 자동 나누기: 기준 날짜 다음에 개강하는 반
+    let auto: { programFor?: (r: NormRecord, s: number) => number | null; seasonFor?: (r: NormRecord) => number; names: Map<number, string> } | undefined;
+    const progs = await listPrograms(u.teamId);
+    if (seasonAuto) auto = { seasonFor, names: new Map(progs.map(p => [p.id, p.name])) };
+    let startsBySeason: Map<number, Map<number, string>> | null = null;
     if (programId === -2) {
-      const progs = await listPrograms(u.teamId);
-      const st = new Map((await listStarts(u.teamId)).filter(x => x.season === season).map(x => [x.programId, x.date] as [number, string]));
-      if (!st.size) throw new HttpError(400, `${season} 모집의 반 개강일이 없습니다. '모집 인원 현황' 화면 아래 '반 개강일'에 먼저 넣어 주세요`);
-      const order = progs.map(p => p.id);
+      startsBySeason = new Map();
+      for (const x of await listStarts(u.teamId)) (startsBySeason.get(x.season) ?? startsBySeason.set(x.season, new Map()).get(x.season)!).set(x.programId, x.date);
+      if (!seasonAuto && !startsBySeason.get(season)?.size) throw new HttpError(400, `${season} 모집의 반 개강일이 없습니다. '모집 인원 현황' 화면 아래 '반 개강일'에 먼저 넣어 주세요`);
+      const order = progs.map(p => p.id), sb = startsBySeason;
       auto = {
-        names: new Map(progs.map(p => [p.id, p.name])),
-        programFor: r => {
-          const reg = r.activities.filter(a => a.type === 'registered' && a.date).map(a => a.date!).sort().pop();
-          const d = reg ?? r.firstInquiryDate;
-          return d ? programByStarts(d, order, st) : null;
-        },
+        ...auto, names: new Map(progs.map(p => [p.id, p.name])),
+        programFor: (r, s) => { const d = keyDate(r), st = sb.get(s); return d && st?.size ? programByStarts(d, order, st) : null; },
       };
     }
     const file = fd.get('file');
@@ -67,11 +71,17 @@ export async function POST(req: Request) {
       if (!Array.isArray(mapping) || mapping.some(m => !VALID.has(m))) throw new HttpError(400, '매핑 값이 올바르지 않습니다');
     } else { const a = autoMap(table.rows, table.header); mapping = a.mapping; method = a.method; }
 
+    if (mode === 'commit' && seasonAuto && startsBySeason) {
+      // 파일에 나오는 모집 연도마다 개강일이 있어야 반을 나눌 수 있다
+      const need = [...new Set(normalizeAll(table.rows, mapping, ref).recs.map(seasonFor))].sort();
+      const missing = need.filter(s => !startsBySeason!.get(s)?.size);
+      if (missing.length) throw new HttpError(400, `이 파일에는 ${need.map(s => `${s} 모집`).join(', ')} 상담이 있습니다. ${missing.map(s => `${s} 모집`).join(', ')}의 반 개강일을 '모집 인원 현황' 화면 아래 '반 개강일'에 먼저 넣어 주세요`);
+    }
     if (mode === 'commit') {
       if (!mapping.some(m => m === 'student_phone' || m === 'parent_phone' || m === 'customer_id' || m === 'student_name'))
         throw new HttpError(400, '중복 고객 판별을 위해 연락처·고객번호·이름 중 하나는 매핑해야 합니다');
       const rep = await importRows(u.teamId, u.id, table.rows, mapping, ref, table.source, prog.id, season, auto);
-      return NextResponse.json({ ok: true, report: { ...rep, programName: `${season} 모집 · ${prog.name}` } });
+      return NextResponse.json({ ok: true, report: { ...rep, programName: `${seasonAuto ? '모집 연도 자동' : `${season} 모집`} · ${prog.name}` } });
     }
     // 미리보기: 마스킹된 값 + 정규화 결과 요약만 반환
     const { recs, skipped } = normalizeAll(table.rows, mapping, ref);

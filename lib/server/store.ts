@@ -21,7 +21,7 @@ export interface ImportReport {
   /** 모집반 */
   programId?: number | null; programMovesIn?: number; programMovesBack?: number; activitiesAdopted?: number;
   /** 개강일 기준 자동 나누기: 반별 고객 수(반을 못 정한 고객은 '반 미지정') */
-  autoSplit?: Record<string, number>;
+  autoSplit?: Record<string, number>; seasonSplit?: Record<string, number>; seasonMoved?: number;
 }
 
 export function normalizeAll(rows: string[][], mapping: FieldKey[], ref: string) {
@@ -35,7 +35,7 @@ const n = (v: unknown) => Number(v ?? 0);
 
 export async function importRows(teamId: number, userId: number, rows: string[][], mapping: FieldKey[], ref: string, source: string, programId: number | null = null, season: number = BASE_SEASON,
   /** 개강일 기준 자동 나누기: 고객(행)마다 반을 정한다. 이 파일의 상담 기록도 모두 그 반으로 본다(이동으로 기록하지 않음) */
-  auto?: { programFor: (r: NormRecord) => number | null; names: Map<number, string> }): Promise<ImportReport> {
+  auto?: { programFor?: (r: NormRecord, season: number) => number | null; seasonFor?: (r: NormRecord) => number; names: Map<number, string> }): Promise<ImportReport> {
   const { recs, skipped } = normalizeAll(rows, mapping, ref);
   const secret = requireSecret('HMAC_SECRET');
   return (await db()).tx(async d => {
@@ -52,8 +52,13 @@ export async function importRows(teamId: number, userId: number, rows: string[][
     const ident = new Map((await d.all<{ ident_hash: string; customer_id: number }>('SELECT ident_hash, customer_id FROM identifiers WHERE team_id = ?', teamId)).map(r => [r.ident_hash, n(r.customer_id)]));
     const dupHashes: string[] = [];
     const seasonHits = new Map<number, number>();
-    const retag = new Map<number, string[]>();
-    if (auto) rep.autoSplit = {};
+    const retag = new Map<number, string[]>(), reown = new Map<number, string[]>();
+    const progAuto = !!auto?.programFor, seasonAuto = !!auto?.seasonFor;
+    if (progAuto) rep.autoSplit = {};
+    if (seasonAuto) rep.seasonSplit = {};
+    // 같은 학생의 다른 모집 연도 식별 키(모집 연도 자동 나누기에서, 예전에 다른 연도로 올린 고객을 찾아 옮길 때 사용)
+    const keyFor = (k: string, s: number) => (s === BASE_SEASON ? k : `${k}:S${s}`);
+    const otherSeasons = (s: number) => [BASE_SEASON, BASE_SEASON - 1, BASE_SEASON - 2, BASE_SEASON - 3, BASE_SEASON + 1, BASE_SEASON + 2].filter(x => x !== s);
     const knownActs = new Set((await d.all<{ hash: string }>('SELECT hash FROM activities WHERE team_id = ?', teamId)).map(r => r.hash));
     const touched = new Set<number>(), seenThisUpload = new Set<number>();
     const pendingActs: Param[][] = [];
@@ -63,16 +68,34 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       rep.maskedInText += r.masked;
       r.warnings.forEach(w => rep.warnings.push({ row: r.rowIndex + 1, msg: w }));
       let cid: number | undefined;
-      const pid = auto ? auto.programFor(r) : programId;
-      if (auto) { const k = pid ? auto.names.get(pid) ?? String(pid) : '반 미지정'; rep.autoSplit![k] = (rep.autoSplit![k] ?? 0) + 1; }
+      const rs = auto?.seasonFor ? auto.seasonFor(r) : season;
+      if (seasonAuto) rep.seasonSplit![String(rs)] = (rep.seasonSplit![String(rs)] ?? 0) + 1;
+      const pid = auto?.programFor ? auto.programFor(r, rs) : programId;
+      if (progAuto) { const k = (seasonAuto ? `${rs} 모집 · ` : '') + (pid ? auto!.names.get(pid) ?? String(pid) : '반 미지정'); rep.autoSplit![k] = (rep.autoSplit![k] ?? 0) + 1; }
       // 모집 연도가 다르면 같은 학생이라도 다른 고객으로 본다(2028 모집은 예전 방식 그대로라 기존 자료와 이어짐)
-      if (season !== BASE_SEASON) r.identKeys = r.identKeys.map(k => `${k}:S${season}`);
+      const baseKeys = r.identKeys;
+      r.identKeys = baseKeys.map(k => keyFor(k, rs));
       for (const k of r.identKeys) { cid = ident.get(k); if (cid) break; }
+      // 모집 연도 자동 나누기: 예전에 다른 모집 연도로 잘못 올라간 같은 고객이면 이 연도로 옮긴다(기록 중복 방지)
+      if (!cid && seasonAuto) {
+        for (const os of otherSeasons(rs)) {
+          for (const k of baseKeys) { const c = ident.get(keyFor(k, os)); if (c && !seenThisUpload.has(c)) { cid = c; break; } }
+          if (cid) {
+            await d.run('UPDATE customers SET season = ? WHERE id = ? AND team_id = ?', rs, cid, teamId);
+            for (const k of baseKeys) {
+              const from = keyFor(k, os), to = keyFor(k, rs);
+              if (ident.get(from) === cid && !ident.has(to)) { await d.run('UPDATE identifiers SET ident_hash = ? WHERE team_id = ? AND ident_hash = ?', to, teamId, from); ident.delete(from); ident.set(to, cid); }
+            }
+            rep.seasonMoved = (rep.seasonMoved ?? 0) + 1;
+            break;
+          }
+        }
+      }
       if (!cid) {
         const pseudo = pseudoId(hmac(secret, `${teamId}:${r.identKeys[0]}`));
         cid = await d.insert(`INSERT INTO customers (team_id, pseudo, course, track, gender, school_type, grade, channel, first_counselor, assignee, first_inquiry_date, first_inquiry_estimated, created_upload, program_id, first_program_id, season, updated_at)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, teamId, pseudo, r.course, r.track, r.gender, r.schoolType, r.grade, r.channel, r.firstCounselor, r.assignee,
-          r.firstInquiryDate, r.firstInquiryEstimated ? 1 : 0, uploadId, pid, pid, season, now());
+          r.firstInquiryDate, r.firstInquiryEstimated ? 1 : 0, uploadId, pid, pid, rs, now());
         if (r.firstInquiryDate) seasonHits.set(seasonOf(r.firstInquiryDate), (seasonHits.get(seasonOf(r.firstInquiryDate)) ?? 0) + 1);
         rep.customersNew++;
       } else {
@@ -88,7 +111,7 @@ export async function importRows(teamId: number, userId: number, rows: string[][
           better ? r.firstInquiryDate : curD, better ? (r.firstInquiryEstimated ? 1 : 0) : (curEst ? 1 : 0), cid, teamId);
       }
       // 모집반: 고객 행이 지금 들어 있는 시트의 반이 '현재 반'. 다른 반 시트에서 옮겨 왔으면 이동 이력을 남긴다.
-      if (auto) {
+      if (progAuto) {
         if (pid) await d.run('UPDATE customers SET program_id = ?, first_program_id = ? WHERE id = ?', pid, pid, cid);
       } else if (programId && !seenThisUpload.has(cid)) {
         const pc = (await d.get<Row>('SELECT program_id, first_program_id FROM customers WHERE id = ?', cid))!;
@@ -113,9 +136,9 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       seenThisUpload.add(cid); touched.add(cid);
 
       for (const a of r.activities) {
-        if (knownActs.has(a.hash)) { rep.activitiesDuplicate++; dupHashes.push(a.hash); if (auto && pid) (retag.get(pid) ?? retag.set(pid, []).get(pid)!).push(a.hash); continue; }
+        if (knownActs.has(a.hash)) { rep.activitiesDuplicate++; dupHashes.push(a.hash); if (progAuto && pid) (retag.get(pid) ?? retag.set(pid, []).get(pid)!).push(a.hash); if (seasonAuto) (reown.get(cid) ?? reown.set(cid, []).get(cid)!).push(a.hash); continue; }
         knownActs.add(a.hash); rep.activitiesInserted++;
-        pendingActs.push([teamId, cid, uploadId, a.date, a.dateInferred ? 1 : 0, a.future ? 1 : 0, a.staff, a.type, a.source, a.text, JSON.stringify(a.segments), a.hash, auto ? pid : null]);
+        pendingActs.push([teamId, cid, uploadId, a.date, a.dateInferred ? 1 : 0, a.future ? 1 : 0, a.staff, a.type, a.source, a.text, JSON.stringify(a.segments), a.hash, progAuto ? pid : null]);
       }
       await flush(d, pendingIdents, pendingActs, 150);
       await applyStatus(d, teamId, cid, r.statusType, r.statusRaw, r.statusDate, `upload:${uploadId}`, rep);
@@ -125,6 +148,13 @@ export async function importRows(teamId: number, userId: number, rows: string[][
     await flush(d, pendingIdents, pendingActs, 0);
     // 모집반 기능 이전에(반 지정 없이) 올린 같은 상담 기록은 이번 반으로 넘겨받는다 — 기존 자료를 지우지 않고 반별로 나눌 수 있게
     // 자동 나누기: 이미 있던 같은 상담 기록도 이번에 정한 반으로 바꾼다(문의·등록 모두 그 반)
+    // 모집 연도 자동 나누기: 이 파일의 행이 기준 — 이미 있던 같은 상담 기록은 이번 행의 고객(모집 연도)으로 옮긴다
+    for (const [cid, hs] of reown) for (let i = 0; i < hs.length; i += 400) {
+      const b = hs.slice(i, i + 400);
+      const olds = await d.all<{ c: number }>(`SELECT DISTINCT customer_id AS c FROM activities WHERE team_id = ? AND customer_id <> ? AND hash IN (${b.map(() => '?').join(',')})`, teamId, cid, ...b);
+      olds.forEach(o => touched.add(n(o.c)));
+      await d.run(`UPDATE activities SET customer_id = ? WHERE team_id = ? AND hash IN (${b.map(() => '?').join(',')})`, cid, teamId, ...b);
+    }
     for (const [pid, hs] of retag) for (let i = 0; i < hs.length; i += 400) {
       const b = hs.slice(i, i + 400);
       await d.run(`UPDATE activities SET program_id = ? WHERE team_id = ? AND hash IN (${b.map(() => '?').join(',')})`, pid, teamId, ...b);
@@ -140,7 +170,7 @@ export async function importRows(teamId: number, userId: number, rows: string[][
     for (const cid of touched) await refreshDates(d, teamId, cid);
     // 상담일 대부분이 고른 모집 연도 밖이면 알림(예: 전년도 파일을 올해로 올린 경우)
     const totalHits = [...seasonHits.values()].reduce((a, b) => a + b, 0), inSeason = seasonHits.get(season) ?? 0;
-    if (totalHits >= 5 && inSeason / totalHits < 0.5) {
+    if (!seasonAuto && totalHits >= 5 && inSeason / totalHits < 0.5) {
       const top = [...seasonHits.entries()].sort((a, b) => b[1] - a[1])[0];
       rep.warnings.unshift({ row: 0, msg: `새 고객 ${totalHits}명 중 ${inSeason}명만 ${season} 모집 기간(${season - 2}.11~${season - 1}.10) 상담일입니다. 가장 많은 것은 ${top[0]} 모집(${top[1]}명) — 모집 연도를 잘못 고르지 않았는지 확인하세요` });
     }
