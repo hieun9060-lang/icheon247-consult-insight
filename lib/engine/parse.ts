@@ -174,3 +174,33 @@ function decodeKorean(buf: ArrayBuffer): string {
   if (!utf.includes('�')) return utf;
   try { return new TextDecoder('euc-kr').decode(buf); } catch { return utf; }
 }
+
+/** 모든 시트를 2차원 배열로(병합 셀은 칸마다 같은 값, 수식은 계산 결과, 날짜는 'YYYY-MM-DD'). 인원현황 엑셀용 */
+export async function workbookGrids(buf: ArrayBuffer): Promise<{ name: string; grid: (string | number | null)[][] }[]> {
+  const wb = new ExcelJS.Workbook();
+  try { await wb.xlsx.load(buf); } catch { await wb.xlsx.load(await stripComments(buf)); }
+  const conv = (v: unknown): string | number | null => {
+    if (v == null) return null;
+    if (v instanceof Date) return `${v.getUTCFullYear()}-${String(v.getUTCMonth() + 1).padStart(2, '0')}-${String(v.getUTCDate()).padStart(2, '0')}`;
+    if (typeof v === 'number' || typeof v === 'string') return v;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (typeof v === 'object') {
+      const o = v as { result?: unknown; richText?: { text: string }[]; text?: string; error?: string };
+      if ('result' in o) return conv(o.result);
+      if (o.richText) return o.richText.map(t => t.text).join('');
+      if (typeof o.text === 'string') return o.text;
+      if (o.error) return null;
+    }
+    return String(v);
+  };
+  return wb.worksheets.map(ws => {
+    const grid: (string | number | null)[][] = [];
+    const R = Math.min(ws.rowCount, 2000), C = Math.min(ws.columnCount, 200);
+    for (let r = 1; r <= R; r++) {
+      const row: (string | number | null)[] = [];
+      for (let c = 1; c <= C; c++) { const cell = ws.getCell(r, c); row.push(conv(cell.isMerged ? cell.master.value : cell.value)); }
+      grid.push(row);
+    }
+    return { name: ws.name, grid };
+  });
+}

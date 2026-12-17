@@ -9,6 +9,7 @@ export function Nav({ u }: { u: SessionUser }) {
       <div className="grp">현황</div>
       {L('/dashboard', '대시보드')}
       {L('/cumulative', '누적 현황')}
+      {L('/recruit', '모집 인원 현황')}
       {L('/insights', '인사이트 분석')}
       <div className="grp">보고·회의</div>
       {can(u.role, 'view_evidence') && L('/report', '보고서')}

@@ -89,6 +89,12 @@ CREATE TABLE IF NOT EXISTS program_moves (
   id ${ID[k]}, team_id BIGINT NOT NULL, customer_id BIGINT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
   from_program BIGINT, to_program BIGINT NOT NULL, at_date TEXT, upload_id BIGINT, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS stat_days (
+  id ${ID[k]}, team_id BIGINT NOT NULL REFERENCES teams(id) ON DELETE CASCADE, season INTEGER NOT NULL, program_id BIGINT NOT NULL, date TEXT NOT NULL,
+  phone INTEGER NOT NULL DEFAULT 0, visit INTEGER NOT NULL DEFAULT 0, online INTEGER NOT NULL DEFAULT 0, registered INTEGER NOT NULL DEFAULT 0,
+  cancelled INTEGER NOT NULL DEFAULT 0, cum INTEGER, source TEXT NOT NULL, upload_label TEXT, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stat_days_k ON stat_days (team_id, season, program_id, date);
 CREATE TABLE IF NOT EXISTS audit (
   id ${ID[k]}, team_id BIGINT, user_id BIGINT, action TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL
 );`;
@@ -142,7 +148,7 @@ async function makePg(rawUrl: string): Promise<Db> {
   await pool.query(['next_contact_date', 'recontact1', 'recontact2', 'recontact3', 'course', 'recontact_kind', 'reg_type'].map(c => `ALTER TABLE customers ADD COLUMN IF NOT EXISTS ${c} TEXT;`).join('\n') + '\nALTER TABLE guides ADD COLUMN IF NOT EXISTS checks TEXT;\n' + MIGRATE_BIGINT.map(([t, c]) => `ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS ${c} BIGINT;`).join('\n'));
   // Supabase 등은 public 스키마를 공개 API(anon 키)로 노출할 수 있으므로 모든 테이블에 RLS 를 켜서 차단한다.
   // 앱은 테이블 소유자(서버 전용 DATABASE_URL)로 접속하므로 영향 없음.
-  await pool.query(['teams','users','sessions','uploads','customers','identifiers','activities','status_history','meetings','guides','actions','report_notes','audit','programs','program_moves']
+  await pool.query(['teams','users','sessions','uploads','customers','identifiers','activities','status_history','meetings','guides','actions','report_notes','audit','programs','program_moves','stat_days']
     .map(t => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`).join('\n'));
   type Q = { query: (s: string, p?: unknown[]) => Promise<{ rows: Row[]; rowCount: number | null }> };
   const wrap = (c: Q, inTx: boolean): Db => ({

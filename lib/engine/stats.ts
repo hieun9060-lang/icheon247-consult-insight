@@ -1,0 +1,90 @@
+/** 학원 '인원현황' 엑셀(반별 시트, 날짜별 상담·등록·취소 집계 + 전년대비) 읽기와 모집 현황 표 계산.
+ *  개인 정보 없이 날짜별 숫자만 다룬다. */
+import { seasonStart, seasonEnd } from './dates';
+
+export type Cell = string | number | null;
+export type StatRow = { season: number; program: string; date: string; phone: number; visit: number; online: number; registered: number; cancelled: number; cum: number | null; source: 'direct' | 'prev' };
+export type StatSheet = { sheet: string; season: number; program: string; cutoff: string | null; rows: StatRow[]; prevRows: number; note?: string };
+
+/** 시트 이름 → 모집 연도·모집반. 예: "2028 PRE조기선발반" → 2028, 프리조기선발반 */
+export function sheetProgram(name: string): { season: number; program: string } | null {
+  const m = name.replace(/\s+/g, ' ').trim().match(/^(20\d\d)\s*(.*)$/);
+  if (!m) return null;
+  const rest = m[2].replace(/\s/g, '').toUpperCase();
+  const program = /PRE|프리/.test(rest) ? '프리조기선발반' : /조기선발/.test(rest) ? '조기선발반' : /정규/.test(rest) ? '재수정규반' : null;
+  return program ? { season: +m[1], program } : null;
+}
+
+const s = (v: Cell) => (v == null ? '' : String(v).replace(/\s+/g, '').trim());
+const num = (v: Cell) => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()) ? +v : 0);
+const isDate = (v: Cell) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const minusYear = (d: string) => `${+d.slice(0, 4) - 1}-${d.slice(5) === '02-29' ? '02-28' : d.slice(5)}`;
+
+/** 한 시트 읽기. grid 는 병합 셀이 각 칸에 값이 채워진 2차원 배열(0부터), 날짜는 'YYYY-MM-DD' 문자열 */
+export function parseStatSheet(name: string, grid: Cell[][]): StatSheet | { sheet: string; skipped: string } {
+  const sp = sheetProgram(name);
+  if (!sp) return { sheet: name, skipped: '시트 이름에서 모집 연도·모집반을 알 수 없음' };
+  const h = grid.findIndex(r => s(r[0]) === '일자' && r.some(v => s(v) === '상담현황'));
+  if (h < 0) return { sheet: name, skipped: "'일자'·'상담현황' 머리글을 찾지 못함" };
+  const width = Math.max(...grid.slice(h, h + 3).map(r => r.length));
+  const path = Array.from({ length: width }, (_, c) => [s(grid[h][c] ?? null), s(grid[h + 1]?.[c] ?? null), s(grid[h + 2]?.[c] ?? null)]);
+  const find = (top: string, mid: ((x: string) => boolean) | null, leaf: ((x: string) => boolean) | null) =>
+    path.findIndex(([a, b, c]) => a === top && (!mid || mid(b)) && (!leaf || leaf(c)));
+  const eq = (t: string) => (x: string) => x === t, has = (t: string) => (x: string) => x.includes(t);
+  const col = {
+    phone: find('상담현황', null, has('전화')), visit: find('상담현황', null, has('방문')), online: find('상담현황', null, has('인터넷')),
+    regA: find('재원생', eq('등록'), eq('합계')), regB: find('미재원생', eq('등원예정자'), eq('합계')),
+    canA: find('재원생', eq('퇴원'), eq('합계')), canB: find('미재원생', eq('취소'), eq('합계')),
+    cum: find('등록생', null, null),
+    pPhone: find('전년대비', eq('상담현황'), has('전화')), pVisit: find('전년대비', eq('상담현황'), has('방문')), pOnline: find('전년대비', eq('상담현황'), has('인터넷')),
+    pReg: find('전년대비', x => x.startsWith('등록('), eq('합계')), pCan: find('전년대비', eq('퇴원'), eq('합계')), pCum: find('전년대비', eq('등록생'), null),
+  };
+  if (col.phone < 0 || col.visit < 0) return { sheet: name, skipped: '상담현황(전화·방문) 칸을 찾지 못함' };
+  const v = (r: Cell[], c: number) => (c < 0 ? 0 : num(r[c] ?? null));
+  // 기준일: 'TODAY' 옆 날짜가 있으면 그날까지, 없으면 제목의 'YYYY년 M월 D일 마감기준'
+  let cutoff: string | null = null;
+  for (const r of grid.slice(0, h)) { const i = r.findIndex(x => s(x).toUpperCase() === 'TODAY'); if (i >= 0 && isDate(r[i + 1] ?? null)) cutoff = r[i + 1] as string; }
+  if (!cutoff) { const t = s(grid[0]?.[0] ?? null).match(/(20\d\d)년(\d{1,2})월(\d{1,2})일/); if (t) cutoff = `${t[1]}-${t[2].padStart(2, '0')}-${t[3].padStart(2, '0')}`; }
+  const rows: StatRow[] = [];
+  let prevRows = 0, outside = 0;
+  for (const r of grid.slice(h + 3)) {
+    const d = r[0];
+    if (!isDate(d)) continue;
+    const date = d as string;
+    if (cutoff && date > cutoff) continue;
+    if (date < seasonStart(sp.season)) continue; // 모집 시작(11/1) 전 행은 제외
+    if (date > seasonEnd(sp.season)) { outside++; continue; } // 시트 이름의 모집 연도(11/1~10/31) 밖 날짜
+    rows.push({ season: sp.season, program: sp.program, date, phone: v(r, col.phone), visit: v(r, col.visit), online: v(r, col.online),
+      registered: v(r, col.regA) + v(r, col.regB), cancelled: v(r, col.canA) + v(r, col.canB), cum: col.cum >= 0 ? v(r, col.cum) : null, source: 'direct' });
+    if (col.pPhone >= 0 || col.pReg >= 0) {
+      rows.push({ season: sp.season - 1, program: sp.program, date: minusYear(date), phone: v(r, col.pPhone), visit: v(r, col.pVisit), online: v(r, col.pOnline),
+        registered: v(r, col.pReg), cancelled: v(r, col.pCan), cum: col.pCum >= 0 ? v(r, col.pCum) : null, source: 'prev' });
+      prevRows++;
+    }
+  }
+  return { sheet: name, season: sp.season, program: sp.program, cutoff, rows, prevRows, note: outside ? `${sp.season} 모집 기간(${sp.season - 2}.11~${sp.season - 1}.10) 밖 날짜 ${outside}일은 읽지 않음` : undefined };
+}
+
+/** 한 모집반·모집 연도의 날짜별 숫자(같은 날 직접 시트 값이 전년대비 값보다 우선) */
+export type Series = Map<string, StatRow>;
+export function seriesOf(rows: StatRow[], season: number, program: string): Series {
+  const m: Series = new Map();
+  for (const r of rows.filter(x => x.season === season && x.program === program).sort((a, b) => (a.source === b.source ? 0 : a.source === 'prev' ? -1 : 1))) m.set(r.date, r);
+  return m;
+}
+
+export type Agg = { inflow: number; visit: number; registered: number; cancelled: number; days: number };
+/** 기간 합계. cumMode: 등록을 그 기간 마지막 날의 '등록생 누적'으로(없으면 합계) */
+export function aggregate(ser: Series, from: string, to: string, cumMode = false): Agg {
+  let inflow = 0, visit = 0, registered = 0, cancelled = 0, days = 0, lastCum: number | null = null;
+  for (const [d, r] of [...ser.entries()].sort()) {
+    if (d < from || d > to) continue;
+    inflow += r.phone + r.online; visit += r.visit; registered += r.registered; cancelled += r.cancelled; days++;
+    if (r.cum != null) lastCum = r.cum;
+  }
+  return { inflow, visit, registered: cumMode && lastCum != null ? lastCum : registered, cancelled, days };
+}
+/** n년 전 같은 날짜(달력 기준) */
+export const yearsBack = (d: string, n: number) => `${+d.slice(0, 4) - n}-${d.slice(5) === '02-29' ? '02-28' : d.slice(5)}`;
+export const ratio = (reg: number, a: Agg) => (a.inflow + a.visit ? Math.round((reg / (a.inflow + a.visit)) * 1000) / 10 : null);
+export const change = (cur: number, prev: number) => (prev ? Math.round(((cur - prev) / prev) * 1000) / 10 : null);
