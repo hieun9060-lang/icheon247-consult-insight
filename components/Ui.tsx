@@ -23,9 +23,10 @@ export function RateCell({ r }: { r: Rate }) {
   if (!r.den) return <span className="tag">불명 n=0</span>;
   return <span>{r.pct}% <span className="note">({r.num}/{r.den})</span>{r.small && <span className="tag warn" style={{ marginLeft: 4 }}>표본 부족</span>}</span>;
 }
-export function PeriodPicker({ unit, date, start, path, units = ['day', 'week', 'month'] }: { unit: Unit; date: string; start: string; path: string; units?: Unit[] }) {
+export function PeriodPicker({ unit, date, start, path, units = ['day', 'week', 'month'], extra = {} }: { unit: Unit; date: string; start: string; path: string; units?: Unit[]; extra?: Record<string, string> }) {
   const W = UNIT_WORDS[unit];
-  const href = (u: Unit, d: string) => `${path}?unit=${u}&date=${d}`;
+  const qs = Object.entries(extra).map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('');
+  const href = (u: Unit, d: string) => `${path}?unit=${u}&date=${d}${qs}`;
   const prevW = { day: '전날', week: '이전 주', month: '이전 달' }[unit];
   return (
     <div className="row noprint" style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -36,6 +37,7 @@ export function PeriodPicker({ unit, date, start, path, units = ['day', 'week', 
       <a className="btn" href={href(unit, shiftPeriod(unit, start, 1))}>{W.next} →</a>
       <form className="row" action={path} style={{ gap: 6 }}>
         <input type="hidden" name="unit" value={unit} />
+        {Object.entries(extra).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
         <label className="f" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>{unit === 'month' ? '그 달의 아무 날짜' : unit === 'week' ? '그 주의 아무 날짜' : '날짜'}<input type="date" name="date" defaultValue={date} /></label>
         <button className="btn">보기</button>
       </form>

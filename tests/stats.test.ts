@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseStatSheet, seriesOf, aggregate, ratio, sheetProgram, type StatSheet } from '../lib/engine/stats';
+import { parseStatSheet, parseIcheonSheet, seriesOf, aggregate, ratio, sheetProgram, type StatSheet } from '../lib/engine/stats';
 
 // 학원 인원현황 시트와 같은 모양의 가짜 시트(숫자는 임의)
 function fakeSheet() {
@@ -38,5 +38,21 @@ describe('인원현황 엑셀', () => {
     expect(a).toMatchObject({ inflow: 9, visit: 3, registered: 4, cancelled: 1 });
     expect(aggregate(seriesOf(p.rows, 2028, '프리조기선발반'), '2026-11-01', '2026-11-03', true).registered).toBe(13);
     expect(ratio(a.registered, a)).toBe(33.3);
+  });
+  it("'이천' 시트: 해마다 블록, 윈터스쿨은 빼고 N수반만, 날짜는 블록 연도 + 행 순서", () => {
+    const head = ['일자', '전화상담(상담)', '전화상담(상담)', '방문상담(접수)', '방문상담(접수)', '온라인접수', '온라인접수', '등록', '등록', '퇴원', '퇴원'];
+    const sub = ['일자', '윈터스쿨', 'N수반', '윈터스쿨', 'N수반', '윈터스쿨', 'N수반', '윈터스쿨', 'N수반', '윈터스쿨', 'N수반'];
+    const W = head.length * 2 + 1;
+    const g: (string | number | null)[][] = [Array(W).fill(null), Array(W).fill(null), Array(W).fill(null)];
+    g[0][0] = '2025 누적통계현황'; g[0][12] = '2026 누적통계현황';
+    head.forEach((h, i) => { g[1][i] = h; g[1][12 + i] = h; }); sub.forEach((h, i) => { g[2][i] = h; g[2][12 + i] = h; });
+    for (let d = 0; d < 366; d++) { const r: (string | number | null)[] = Array(W).fill(null); r[0] = '2020-01-01'; r[12] = '2020-01-01'; [1, 3, 5, 7].forEach(k => { r[k] = 9; r[12 + k] = 9; }); r[2] = 1; r[4] = 2; r[6] = 3; r[8] = 1; r[10] = 0; r[14] = 2; r[16] = 1; r[18] = 1; r[20] = 1; r[22] = 5; g.push(r); }
+    const p = parseIcheonSheet('이천', g, '2026-01-10') as StatSheet;
+    const rs = p.rows;
+    expect(rs[0]).toMatchObject({ date: '2025-01-01', season: 2026, program: '전체', phone: 1, visit: 2, online: 3, registered: 1 });
+    expect(rs.find(r => r.date === '2025-11-01')!.season).toBe(2027);
+    expect(rs[rs.length - 1].date).toBe('2026-01-10');
+    const a = aggregate(seriesOf(rs, 2027, '전체'), '2025-11-01', '2025-11-30');
+    expect(a).toMatchObject({ inflow: 120, visit: 60, registered: 30 });
   });
 });

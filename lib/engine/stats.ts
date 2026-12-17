@@ -88,3 +88,38 @@ export function aggregate(ser: Series, from: string, to: string, cumMode = false
 export const yearsBack = (d: string, n: number) => `${+d.slice(0, 4) - n}-${d.slice(5) === '02-29' ? '02-28' : d.slice(5)}`;
 export const ratio = (reg: number, a: Agg) => (a.inflow + a.visit ? Math.round((reg / (a.inflow + a.visit)) * 1000) / 10 : null);
 export const change = (cur: number, prev: number) => (prev ? Math.round(((cur - prev) / prev) * 1000) / 10 : null);
+
+/** '이천' 시트: 해마다 '20XX 누적통계현황' 블록(1/1~12/31 날짜 행)에 전화·방문·온라인·등록·퇴원이 윈터스쿨/N수반으로 나뉘어 있다.
+ *  윈터스쿨은 빼고 N수반(재수 과정 합계) 숫자만 '전체'로 읽는다. 날짜는 블록 제목 연도 + 행 순서로 정한다(일자 칸 수식이 틀린 해가 있어서). */
+export const TOTAL_PROGRAM = '전체';
+export function parseIcheonSheet(name: string, grid: Cell[][], cutoff: string | null): StatSheet | { sheet: string; skipped: string } {
+  const hr = grid.findIndex(r => r.some(v => s(v) === '일자'));
+  if (hr < 0) return { sheet: name, skipped: "'일자' 머리글을 찾지 못함" };
+  const top = grid[hr], sub = grid[hr + 1] ?? [];
+  const rows: StatRow[] = [];
+  for (let c = 0; c < top.length; c++) {
+    if (s(top[c]) !== '일자' || (c > 0 && s(top[c - 1]) === '일자')) continue;
+    // 블록 제목에서 연도
+    let year = 0;
+    for (let r = hr - 1; r >= 0 && !year; r--) { const m = s(grid[r]?.[c] ?? null).match(/(20\d\d)/); if (m) year = +m[1]; }
+    if (!year) continue;
+    const colOf = (t: string) => { for (let k = c + 1; k < Math.min(top.length, c + 25); k++) { if (s(top[k]) === '일자') break; if (s(top[k]).startsWith(t) && s(sub[k]).startsWith('N수')) return k; } return -1; };
+    const cp = colOf('전화'), cv = colOf('방문'), co = colOf('온라인'), cr = colOf('등록'), cq = colOf('퇴원');
+    if (cp < 0 && cv < 0) continue;
+    // 첫 날짜 행: 머리글 아래에서 처음으로 날짜가 있는 행
+    const first = grid.findIndex((r, i) => i > hr && isDate(r[c] ?? null));
+    if (first < 0) continue;
+    const days = year % 4 === 0 ? 366 : 365;
+    for (let i = 0; i < days; i++) {
+      const r = grid[first + i]; if (!r) break;
+      const dt = new Date(Date.UTC(year, 0, 1 + i)), date = dt.toISOString().slice(0, 10);
+      if (cutoff && date > cutoff) break;
+      const v = (k: number) => (k < 0 ? 0 : num(r[k] ?? null));
+      rows.push({ season: seasonOfDate(date), program: TOTAL_PROGRAM, date, phone: v(cp), visit: v(cv), online: v(co), registered: v(cr), cancelled: v(cq), cum: null, source: 'direct' });
+    }
+  }
+  if (!rows.length) return { sheet: name, skipped: 'N수반 숫자를 찾지 못함' };
+  const yrs = [...new Set(rows.map(r => r.date.slice(0, 4)))];
+  return { sheet: name, season: 0, program: TOTAL_PROGRAM, cutoff, rows, prevRows: 0, note: `${yrs[0]}~${yrs[yrs.length - 1]}년 N수반 합계(윈터스쿨 제외)` };
+}
+const seasonOfDate = (d: string) => +d.slice(0, 4) + (+d.slice(5, 7) >= 11 ? 2 : 1);
