@@ -123,3 +123,16 @@ export function parseIcheonSheet(name: string, grid: Cell[][], cutoff: string | 
   return { sheet: name, season: 0, program: TOTAL_PROGRAM, cutoff, rows, prevRows: 0, note: `${yrs[0]}~${yrs[yrs.length - 1]}년 N수반 합계(윈터스쿨 제외)` };
 }
 const seasonOfDate = (d: string) => +d.slice(0, 4) + (+d.slice(5, 7) >= 11 ? 2 : 1);
+
+/** '이천' 시트 N수반 합계를 반 개강일로 나눈다: 날짜마다 '다음에 개강하는 반'의 숫자로 본다.
+ *  예) 11/1~프리조기 개강 전날 → 프리조기선발반, 프리조기 개강일~조기 개강 전날 → 조기선발반, 조기 개강일부터 → 그다음 반(재수정규반).
+ *  order: 반 순서(설정 순서), starts: 그 모집 연도의 반별 개강일 */
+export function splitByStarts(rows: StatRow[], season: number, order: string[], starts: Map<string, string>): StatRow[] {
+  const known = order.filter(p => starts.has(p));
+  if (!known.length) return [];
+  return rows.filter(r => r.program === TOTAL_PROGRAM && r.season === season).map(r => {
+    let target = order.find(p => starts.has(p) && r.date < starts.get(p)!);
+    if (!target) { const last = known[known.length - 1]; target = order[order.indexOf(last) + 1] ?? last; }
+    return { ...r, program: target, source: 'direct' as const };
+  });
+}

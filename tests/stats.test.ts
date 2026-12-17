@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseStatSheet, parseIcheonSheet, seriesOf, aggregate, ratio, sheetProgram, type StatSheet } from '../lib/engine/stats';
+import { parseStatSheet, parseIcheonSheet, splitByStarts, seriesOf, aggregate, ratio, sheetProgram, type StatSheet } from '../lib/engine/stats';
 
 // 학원 인원현황 시트와 같은 모양의 가짜 시트(숫자는 임의)
 function fakeSheet() {
@@ -54,5 +54,12 @@ describe('인원현황 엑셀', () => {
     expect(rs[rs.length - 1].date).toBe('2026-01-10');
     const a = aggregate(seriesOf(rs, 2027, '전체'), '2025-11-01', '2025-11-30');
     expect(a).toMatchObject({ inflow: 120, visit: 60, registered: 30 });
+  });
+  it('이천 합계를 개강일로 나눈다: 다음에 개강하는 반의 숫자', () => {
+    const mk = (date: string) => ({ season: 2027, program: '전체', date, phone: 1, visit: 0, online: 0, registered: 0, cancelled: 0, cum: null, source: 'direct' as const });
+    const rs = ['2025-11-01', '2025-12-05', '2025-12-06', '2026-01-02', '2026-01-03', '2026-03-01'].map(mk);
+    const out = splitByStarts(rs, 2027, ['프리조기선발반', '조기선발반', '재수정규반'], new Map([['프리조기선발반', '2025-12-06'], ['조기선발반', '2026-01-03']]));
+    expect(out.map(r => r.program)).toEqual(['프리조기선발반', '프리조기선발반', '조기선발반', '조기선발반', '재수정규반', '재수정규반']);
+    expect(splitByStarts(rs, 2027, ['프리조기선발반'], new Map())).toEqual([]);
   });
 });

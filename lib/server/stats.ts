@@ -44,3 +44,16 @@ export async function clearStats(teamId: number, userId: number) {
   await audit(teamId, userId, 'stats_clear', { rows: n });
   return n;
 }
+
+/** 모집 연도별 반 개강일(학원 일정이라 코드가 아닌 DB에만 둔다) */
+export async function listStarts(teamId: number) {
+  const names = new Map((await listPrograms(teamId, true)).map(p => [p.id, p.name]));
+  return (await (await db()).all<Row>('SELECT season, program_id, start_date FROM program_starts WHERE team_id = ? ORDER BY season, start_date', teamId))
+    .map(r => ({ season: Number(r.season), programId: Number(r.program_id), program: names.get(Number(r.program_id)) ?? '?', date: String(r.start_date) }));
+}
+export async function saveStart(teamId: number, userId: number, season: number, programId: number, date: string | null) {
+  const d = await db();
+  await d.run('DELETE FROM program_starts WHERE team_id = ? AND season = ? AND program_id = ?', teamId, season, programId);
+  if (date) await d.run('INSERT INTO program_starts (team_id, season, program_id, start_date, updated_at) VALUES (?,?,?,?,?)', teamId, season, programId, date, now());
+  await audit(teamId, userId, 'program_start', { season, programId, date });
+}
