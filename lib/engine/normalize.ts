@@ -45,6 +45,8 @@ export interface NormActivity {
 }
 export interface NormRecord {
   rowIndex: number; course: string; registerType: string; recontactKind: string;
+  /** 등록번호(등록한 반 코드) — 저장하지 않고 반 정하기에만 사용 */
+  registerNo: string;
   identKeys: string[];           // HMAC(연락처/고객번호)
   track: string; gender: string; schoolType: string; grade: string; channel: string;
   firstCounselor: string; assignee: string;
@@ -219,7 +221,7 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   if (rcRaw && !rc) warnings.push(`재컨택 예정일 "${rcRaw}" 을(를) 날짜로 읽지 못함`);
 
   return {
-    rowIndex, identKeys, registerType: regType,
+    rowIndex, identKeys, registerType: regType, registerNo: get('register_no').trim(),
     track: get('track'), course: get('course'), recontactKind: get('recontact_round'), gender: get('gender'), schoolType: get('school_type'), grade: get('grade'),
     channel: get('channel').replace(/^[·\-]$/, ''),
     firstCounselor: get('first_counselor'), assignee: get('assignee'),

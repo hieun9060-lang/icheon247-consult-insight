@@ -6,7 +6,7 @@ type Preview = { rows: number; width: number; method: string; mapping: FieldKey[
   sample: { firstInquiryDate: string | null; estimated: boolean; status: string; activities: { date: string | null; type: string; staff: string; segments: { text: string; role: string }[] }[] } | null; dates: { future: number; undated: number } };
 type Report = { uploadId: number; rowsRead: number; rowsSkipped: number; customersNew: number; customersUpdated: number; duplicateRowsMerged: number; activitiesInserted: number; activitiesDuplicate: number;
   statusChanges: number; dncBlocked: number; dncNew: number; piiColumnsDropped: string[]; ignoredColumns: number; maskedInText: number; warnings: { row: number; msg: string }[];
-  verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] }; programName?: string; programMovesIn?: number; programMovesBack?: number; activitiesAdopted?: number; autoSplit?: Record<string, number>; seasonSplit?: Record<string, number>; seasonMoved?: number };
+  verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] }; programName?: string; programMovesIn?: number; programMovesBack?: number; activitiesAdopted?: number; autoSplit?: Record<string, number>; seasonSplit?: Record<string, number>; seasonMoved?: number; regCodeRows?: number };
 const ROLE: Record<string, string> = { question: '고객 질문', guidance: '상담원 안내', event: '이벤트', note: '메모' };
 const TYPE: Record<string, string> = { inquiry: '최초 문의', note: '상담', no_answer: '부재', visit_booked: '방문 예약', visited: '방문 완료', applied: '접수', registered: '등록', refunded: '환불', hold: '보류', recontact: '재컨택', dnc: '재컨택 금지', other: '기타' };
 const METHOD: Record<string, string> = { master: '학원 마스터 상담 시트 열 이름으로 인식', preset: '이천247 상담일지(21열) 형식으로 인식', header: '첫 행 제목으로 인식', content: '내용 패턴으로 추정', manual: '직접 지정' };
@@ -101,7 +101,7 @@ export function UploadWizard({ today, programs, defaultProgram, seasons, default
             <tr><td>신규 고객 / 기존 고객 갱신 / 파일 내 중복 병합</td><td className="n">{rep.customersNew} / {rep.customersUpdated} / {rep.duplicateRowsMerged}</td></tr>
             <tr><td>새 상담 기록 / 이미 있던 기록(중복 제외)</td><td className="n">{rep.activitiesInserted} / {rep.activitiesDuplicate}</td></tr>
             {rep.seasonSplit && <tr><td>모집 연도별로 나눈 결과(행 수)</td><td className="n">{Object.entries(rep.seasonSplit).sort().map(([k, v]) => `${k} 모집 ${v}`).join(' · ')}{rep.seasonMoved ? ` (예전에 다른 모집 연도로 올라간 고객 ${rep.seasonMoved}명을 옮김)` : ''}</td></tr>}
-            {rep.autoSplit && <tr><td>개강일 기준으로 나눈 결과(행 수)</td><td className="n">{Object.entries(rep.autoSplit).map(([k, v]) => `${k} ${v}`).join(' · ')}</td></tr>}
+            {rep.autoSplit && <tr><td>개강일 기준으로 나눈 결과(행 수)</td><td className="n">{Object.entries(rep.autoSplit).map(([k, v]) => `${k} ${v}`).join(' · ')}{rep.regCodeRows != null ? ` (그중 등록번호로 정한 행 ${rep.regCodeRows})` : ''}</td></tr>}
             <tr><td>반 지정 없이 올렸던 기존 상담 기록 중 이 반으로 정리된 건수</td><td className="n">{rep.activitiesAdopted ?? 0}</td></tr>
             <tr><td>다른 반 시트에서 옮겨 온 고객 / 그중 다시 돌아온 고객(확인 필요)</td><td className="n">{rep.programMovesIn ?? 0} / {rep.programMovesBack ?? 0}</td></tr>
             <tr><td>상태 변경 / 신규 재컨택 금지 / 재컨택 금지 보호로 차단된 변경</td><td className="n">{rep.statusChanges} / {rep.dncNew} / {rep.dncBlocked}</td></tr>

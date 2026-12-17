@@ -63,3 +63,24 @@ describe('인원현황 엑셀', () => {
     expect(splitByStarts(rs, 2027, ['프리조기선발반'], new Map())).toEqual([]);
   });
 });
+
+describe('등록번호로 반 정하기', () => {
+  it('반 번호와 같거나 그 번호로 시작하면 그 반', async () => {
+    const { programByCode } = await import('../lib/engine/stats');
+    const codes: [string, string][] = [['1111', 'PRE'], ['2222', 'EARLY'], ['3333', 'REG']];
+    expect(programByCode('1111', codes)).toBe('PRE');
+    expect(programByCode(' 3333 ', codes)).toBe('REG');
+    expect(programByCode('2222-07', codes)).toBe('EARLY');
+    expect(programByCode('', codes)).toBeNull();
+    expect(programByCode('9999', codes)).toBeNull();
+  });
+  it('상담일지의 등록번호 열을 읽는다(저장하지 않음)', async () => {
+    const { normalizeRow } = await import('../lib/engine/normalize');
+    const { autoMap } = await import('../lib/engine/mapping');
+    const header = ['상담번호', '등록번호', '상담일', '이름', '학생번호'];
+    const m = autoMap([['A1', '3333', '2026-12-19', '가', '010-0000-0001']], header).mapping;
+    expect(m[1]).toBe('register_no');
+    const r = normalizeRow(['A1', '3333', '2026-12-19', '가', '010-0000-0001'], m, 0, { secret: 'x'.repeat(32), ref: '2026-12-30' })!;
+    expect(r.registerNo).toBe('3333');
+  });
+});

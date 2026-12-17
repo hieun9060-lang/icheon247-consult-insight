@@ -7,7 +7,7 @@ import { importRows, normalizeAll } from '../../../lib/server/store';
 import { todayKST, seasonOf } from '../../../lib/engine/dates';
 import { listPrograms } from '../../../lib/server/programs';
 import { listStarts } from '../../../lib/server/stats';
-import { programByStarts } from '../../../lib/engine/stats';
+import { programByStarts, programByCode } from '../../../lib/engine/stats';
 import type { NormRecord } from '../../../lib/engine/normalize';
 
 export const runtime = 'nodejs';
@@ -40,14 +40,21 @@ export async function POST(req: Request) {
     const progs = await listPrograms(u.teamId);
     if (seasonAuto) auto = { seasonFor, names: new Map(progs.map(p => [p.id, p.name])) };
     let startsBySeason: Map<number, Map<number, string>> | null = null;
+    let codeHits = 0;
     if (programId === -2) {
       startsBySeason = new Map();
       for (const x of await listStarts(u.teamId)) (startsBySeason.get(x.season) ?? startsBySeason.set(x.season, new Map()).get(x.season)!).set(x.programId, x.date);
       if (!seasonAuto && !startsBySeason.get(season)?.size) throw new HttpError(400, `${season} 모집의 반 개강일이 없습니다. '모집 인원 현황' 화면 아래 '반 개강일'에 먼저 넣어 주세요`);
       const order = progs.map(p => p.id), sb = startsBySeason;
+      // 등록번호가 반의 등록번호와 같으면 그 반 등록생(날짜보다 우선)
+      const codes = progs.filter(p => p.regCode).map(p => [p.regCode!, p.id] as [string, number]);
       auto = {
         ...auto, names: new Map(progs.map(p => [p.id, p.name])),
-        programFor: (r, s) => { const d = keyDate(r), st = sb.get(s); return d && st?.size ? programByStarts(d, order, st) : null; },
+        programFor: (r, s) => {
+          const c = programByCode(r.registerNo, codes);
+          if (c) { codeHits++; return c; }
+          const d = keyDate(r), st = sb.get(s); return d && st?.size ? programByStarts(d, order, st) : null;
+        },
       };
     }
     const file = fd.get('file');
@@ -81,7 +88,7 @@ export async function POST(req: Request) {
       if (!mapping.some(m => m === 'student_phone' || m === 'parent_phone' || m === 'customer_id' || m === 'student_name'))
         throw new HttpError(400, '중복 고객 판별을 위해 연락처·고객번호·이름 중 하나는 매핑해야 합니다');
       const rep = await importRows(u.teamId, u.id, table.rows, mapping, ref, table.source, prog.id, season, auto);
-      return NextResponse.json({ ok: true, report: { ...rep, programName: `${seasonAuto ? '모집 연도 자동' : `${season} 모집`} · ${prog.name}` } });
+      return NextResponse.json({ ok: true, report: { ...rep, regCodeRows: startsBySeason ? codeHits : undefined, programName: `${seasonAuto ? '모집 연도 자동' : `${season} 모집`} · ${prog.name}` } });
     }
     // 미리보기: 마스킹된 값 + 정규화 결과 요약만 반환
     const { recs, skipped } = normalizeAll(table.rows, mapping, ref);

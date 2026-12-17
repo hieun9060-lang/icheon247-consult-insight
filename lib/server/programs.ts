@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 import { db, now, Row } from './db';
 
 /** 모집반: 상담 시트가 반별로 나뉘어 있어(프리조기선발반·조기선발반·재수정규반 …) 업로드마다 반을 지정한다. */
-export type Program = { id: number; name: string; sort: number; active: boolean };
+export type Program = { id: number; name: string; sort: number; active: boolean; regCode: string | null };
 export const DEFAULT_PROGRAMS = ['프리조기선발반', '조기선발반', '재수정규반'];
 export const PROGRAM_COOKIE = 'ci_prog';
 export const SEASON_COOKIE = 'ci_season';
@@ -13,13 +13,13 @@ const n = (v: unknown) => Number(v ?? 0);
 /** 팀의 모집반 목록. 처음 부르면 기본 3개 반을 만든다. */
 export async function listPrograms(teamId: number, includeHidden = false): Promise<Program[]> {
   const d = await db();
-  let rows = await d.all<Row>('SELECT id, name, sort, active FROM programs WHERE team_id = ? ORDER BY sort, id', teamId);
+  let rows = await d.all<Row>('SELECT id, name, sort, active, reg_code FROM programs WHERE team_id = ? ORDER BY sort, id', teamId);
   if (!rows.length) {
     for (const [i, name] of DEFAULT_PROGRAMS.entries())
       await d.run('INSERT INTO programs (team_id, name, sort, active, created_at) VALUES (?,?,?,?,?)', teamId, name, i + 1, 1, now());
-    rows = await d.all<Row>('SELECT id, name, sort, active FROM programs WHERE team_id = ? ORDER BY sort, id', teamId);
+    rows = await d.all<Row>('SELECT id, name, sort, active, reg_code FROM programs WHERE team_id = ? ORDER BY sort, id', teamId);
   }
-  return rows.map(r => ({ id: n(r.id), name: String(r.name), sort: n(r.sort), active: !!n(r.active) })).filter(p => includeHidden || p.active);
+  return rows.map(r => ({ id: n(r.id), name: String(r.name), sort: n(r.sort), active: !!n(r.active), regCode: r.reg_code ? String(r.reg_code) : null })).filter(p => includeHidden || p.active);
 }
 
 export async function getProgram(teamId: number, id: number | null | undefined) {

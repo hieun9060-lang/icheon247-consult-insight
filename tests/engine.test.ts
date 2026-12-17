@@ -176,7 +176,8 @@ describe('업로드용 양식(마스터 시트 순서)', () => {
     const m = autoMap(t.rows, t.header);
     expect(m.method).toBe('master');
     const at = (h: string) => m.mapping[hdr.indexOf(h)];
-    for (const h of ['등록번호', '주소', '결핵\n검사', '메디컬룸\nO / X', '국', '1차 구분', '1차 사유', '현금영수증', '지난 등록일', '제출한 성적표', '입소 전형']) expect(at(h)).toBe('ignore');
+    for (const h of ['주소', '결핵\n검사', '메디컬룸\nO / X', '국', '1차 구분', '1차 사유', '현금영수증', '지난 등록일', '제출한 성적표', '입소 전형']) expect(at(h)).toBe('ignore');
+    expect(at('등록번호')).toBe('register_no');
     expect(at('재컨택일')).toBe('recontact_on'); expect(at('재컨택 구분')).toBe('recontact_round');
     const r = normalizeRow(t.rows[0], m.mapping, 0, { secret: 's', ref: '2026-12-07' })!;
     expect(r.activities.find(a => a.source === 'recontact')!.text).toBe('재컨택 결과: 2차');

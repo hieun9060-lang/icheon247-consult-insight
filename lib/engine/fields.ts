@@ -8,7 +8,7 @@ export type FieldKey =
   | 'first_counselor' | 'inquiry_summary' | 'consumer_question' | 'counselor_guidance'
   | 'assignee' | 'status_date' | 'status' | 'recontact_1' | 'recontact_2' | 'recontact_3' | 'recontact_date' | 'history' | 'latest_note'
   | 'visit_date' | 'visit_counselor' | 'visit_summary' | 'recontact_on' | 'recontact_round' | 'recontact_out' | 'recontact_in'
-  | 'register_date' | 'cancel_date' | 'course' | 'register_type';
+  | 'register_date' | 'cancel_date' | 'course' | 'register_type' | 'register_no';
 
 export interface FieldDef { key: FieldKey; label: string; pii: boolean; hint: string }
 
@@ -48,6 +48,7 @@ export const FIELDS: FieldDef[] = [
   { key: 'recontact_out', label: '재컨택 발신(반영)', pii: false, hint: '우리가 건 재컨택 — 재컨택으로 집계' },
   { key: 'recontact_in', label: '재컨택 수신(재상담, 미반영)', pii: false, hint: '고객이 다시 건 상담 — 재컨택으로 세지 않음' },
   { key: 'register_type', label: '등록 구분', pii: false, hint: '등록한 방식: 전화/방문/온라인 — 값이 있으면 등록' },
+  { key: 'register_no', label: '등록번호(등록 반)', pii: false, hint: '설정 > 모집반의 등록번호와 같으면 그 반 등록생(개강일 자동 나누기에서 날짜보다 우선)' },
   { key: 'register_date', label: '최신 등록일', pii: false, hint: '등록한 날' },
   { key: 'cancel_date', label: '최초 취소 시점', pii: false, hint: '취소·환불한 날' },
   { key: 'course', label: '코스픽(기본/표준/밀착)', pii: false, hint: '코스별 분석' },

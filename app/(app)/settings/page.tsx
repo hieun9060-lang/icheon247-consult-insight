@@ -16,6 +16,8 @@ async function saveProgram(fd: FormData) {
   const d = await db();
   if (id) {
     const active = String(fd.get('active') ?? '1') === '1' ? 1 : 0;
+    const code = fd.has('code') ? String(fd.get('code') ?? '').replace(/\D/g, '').slice(0, 12) || null : undefined;
+    if (code !== undefined) await d.run('UPDATE programs SET reg_code = ? WHERE id = ? AND team_id = ?', code, id, u.teamId);
     if (name) await d.run('UPDATE programs SET name = ?, active = ? WHERE id = ? AND team_id = ?', name, active, id, u.teamId);
     else await d.run('UPDATE programs SET active = ? WHERE id = ? AND team_id = ?', active, id, u.teamId);
   } else if (name) {
@@ -96,10 +98,10 @@ export default async function Settings({ searchParams }: { searchParams: Promise
         <p className="note">관리자: 전체 · 원장: 대시보드·보고서·회의(근거 문장 포함, 고객 목록 제외) · 상담팀: 업로드·고객 상태·회의 · 열람자: 집계 수치만. 재컨택 금지 해제와 데이터 삭제는 관리자만.</p>
       </div>
       <div className="card section"><h2>모집반</h2>
-        <p className="note">상담 시트가 반별로 나뉘어 있어 업로드할 때 반을 고릅니다. 이름을 바꿔도 기존 자료는 그대로 그 반에 남습니다. 모집이 끝난 반은 ‘숨기기’하면 선택 목록에서 빠지고 자료는 보존됩니다.</p>
+        <p className="note">상담 시트가 반별로 나뉘어 있어 업로드할 때 반을 고릅니다. 이름을 바꿔도 기존 자료는 그대로 그 반에 남습니다. 모집이 끝난 반은 ‘숨기기’하면 선택 목록에서 빠지고 자료는 보존됩니다. <b>등록번호</b>: 상담일지 ‘등록번호’ 열에 이 번호가 있으면 그 반 등록생으로 봅니다(개강일 기준 자동 나누기에서 날짜보다 우선).</p>
         <table className="t"><thead><tr><th>모집반</th><th>상태</th><th></th></tr></thead><tbody>
           {programsAll.map(p => <tr key={p.id}><td>
-            <form action={saveProgram} className="row"><input type="hidden" name="id" value={p.id} /><input type="hidden" name="active" value={p.active ? '1' : '0'} /><input name="name" defaultValue={p.name} maxLength={40} /><button className="btn">이름 저장</button></form></td>
+            <form action={saveProgram} className="row"><input type="hidden" name="id" value={p.id} /><input type="hidden" name="active" value={p.active ? '1' : '0'} /><input name="name" defaultValue={p.name} maxLength={40} /><input name="code" defaultValue={p.regCode ?? ''} placeholder="등록번호" inputMode="numeric" maxLength={12} style={{ width: 90 }} /><button className="btn">저장</button></form></td>
             <td>{p.active ? <span className="tag good">사용 중</span> : <span className="tag">숨김</span>}</td>
             <td><form action={saveProgram}><input type="hidden" name="id" value={p.id} /><input type="hidden" name="active" value={p.active ? '0' : '1'} /><button className="btn">{p.active ? '숨기기' : '다시 사용'}</button></form></td></tr>)}
         </tbody></table>

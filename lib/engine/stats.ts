@@ -140,3 +140,10 @@ export function programByStarts<T extends string | number>(date: string, order: 
   const last = known[known.length - 1];
   return order[order.indexOf(last) + 1] ?? last;
 }
+
+/** 등록번호(예: 반마다 정한 번호) → 반. 숫자만 비교하고, 반 번호로 시작하면 같은 반으로 본다 */
+export function programByCode<T>(value: string, codes: [string, T][]): T | null {
+  const dg = (value ?? '').replace(/\D/g, '');
+  if (!dg) return null;
+  return codes.find(([c]) => c && (dg === c || dg.startsWith(c)))?.[1] ?? null;
+}
