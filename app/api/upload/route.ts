@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireUser, HttpError } from '../../../lib/server/auth';
-import { parseInput } from '../../../lib/engine/parse';
+import { parseInput, readSheets, findMasterSheets, programForSheet } from '../../../lib/engine/parse';
 import { autoMap, previewRows } from '../../../lib/engine/mapping';
 import { FIELDS, FieldKey } from '../../../lib/engine/fields';
 import { importRows, normalizeAll } from '../../../lib/server/store';
@@ -17,6 +17,59 @@ const MAX_BYTES = 4 * 1024 * 1024;
 const VALID = new Set(FIELDS.map(f => f.key));
 
 // 원본 파일은 디스크에 쓰지 않고 요청 메모리 안에서만 파싱한다.
+type Auto = { programFor?: (r: NormRecord, s: number) => number | null; seasonFor?: (r: NormRecord) => number; names: Map<number, string> } | undefined;
+
+/** 마감보고 파일: 상담 시트(프리조기·재수조기·재수정규 …)를 찾아 시트마다 그 반으로 저장. 다른 시트(요약·총명단·윈터스쿨 등)는 읽지 않음 */
+async function closingReport(u: { id: number; teamId: number }, mode: string, ref: string, season: number, file: FormDataEntryValue | null, given: FormDataEntryValue | null,
+  progs: { id: number; name: string }[], auto: Auto) {
+  if (!(file instanceof File) || !file.size) throw new HttpError(400, '마감보고 엑셀 파일을 선택하세요(xlsb·xlsx)');
+  if (file.size > MAX_BYTES) throw new HttpError(413, '4MB 이하 파일만 올릴 수 있습니다');
+  if (!/\.(xlsb|xlsx|xls)$/i.test(file.name)) throw new HttpError(400, '마감보고 파일은 엑셀(xlsb·xlsx) 그대로 올려 주세요');
+  const masters = findMasterSheets(await readSheets(file.name, await file.arrayBuffer()));
+  const used = masters.map(m => ({ ...m, program: programForSheet(m.sheet, progs) })).filter(m => m.program && m.rows.length);
+  const skipped = masters.filter(m => !used.some(x => x.sheet === m.sheet)).map(m => m.sheet);
+  if (!used.length) throw new HttpError(400, `모집반 이름과 맞는 상담 시트를 찾지 못했습니다(찾은 시트: ${masters.map(m => m.sheet).join(', ') || '없음'}). 설정 > 모집반 이름을 확인하세요`);
+  // 반 순서대로(같은 학생이 두 시트에 있으면 뒤 반이 최종)
+  used.sort((a, b) => progs.findIndex(p => p.id === a.program!.id) - progs.findIndex(p => p.id === b.program!.id));
+  const first = used[0];
+  let mapping: FieldKey[] = autoMap(first.rows, first.header).mapping;
+  if (given) {
+    const g = JSON.parse(String(given));
+    if (!Array.isArray(g) || g.some((m: string) => !VALID.has(m as FieldKey))) throw new HttpError(400, '매핑 값이 올바르지 않습니다');
+    mapping = g;
+  }
+  const mapFor = (m: typeof first) => (m.header.join('\u0001') === first.header.join('\u0001') ? mapping : autoMap(m.rows, m.header).mapping);
+  const sheets = used.map(m => ({ sheet: m.sheet, program: m.program!.name, rows: m.rows.length }));
+  if (mode === 'commit') {
+    if (!mapping.some(m => m === 'student_phone' || m === 'parent_phone' || m === 'customer_id' || m === 'student_name'))
+      throw new HttpError(400, '중복 고객 판별을 위해 연락처·이름 중 하나는 매핑해야 합니다');
+    const reps: Awaited<ReturnType<typeof importRows>>[] = [];
+    for (const m of used) reps.push(await importRows(u.teamId, u.id, m.rows, mapFor(m), ref, `xlsb:${m.sheet}`, m.program!.id, season, auto?.seasonFor ? { seasonFor: auto.seasonFor, names: auto.names } : undefined));
+    const sum = (k: string) => reps.reduce((a, r) => a + Number((r as unknown as Record<string, number>)[k] ?? 0), 0);
+    const merged = {
+      ...reps[0],
+      uploadId: reps.map(r => r.uploadId).join(', #') as unknown as number,
+      ...Object.fromEntries(['rowsRead', 'rowsSkipped', 'customersNew', 'customersUpdated', 'duplicateRowsMerged', 'activitiesInserted', 'activitiesDuplicate', 'statusChanges', 'dncBlocked', 'dncNew', 'maskedInText', 'programMovesIn', 'programMovesBack', 'activitiesAdopted', 'seasonMoved'].map(k => [k, sum(k)])),
+      warnings: reps.flatMap((r, i) => r.warnings.map(w => ({ ...w, msg: `[${used[i].sheet}] ${w.msg}` }))),
+      verification: { ok: reps.every(r => r.verification.ok), checks: reps.flatMap((r, i) => r.verification.checks.map(c => ({ ...c, name: `[${used[i].sheet}] ${c.name}` }))) },
+      seasonSplit: auto?.seasonFor ? reps.reduce((a, r) => { for (const [k, v] of Object.entries(r.seasonSplit ?? {})) a[k] = (a[k] ?? 0) + v; return a; }, {} as Record<string, number>) : undefined,
+      sheets, skippedSheets: skipped,
+      programName: `${season === 0 ? '모집 연도 자동' : `${season} 모집`} · 마감보고 파일(${sheets.map(x => x.program).join('·')})`,
+    };
+    return NextResponse.json({ ok: true, report: merged });
+  }
+  const { recs, skipped: sk } = normalizeAll(first.rows, mapping, ref);
+  const warnCount: Record<string, number> = {};
+  recs.forEach(r => r.warnings.forEach(w => { const k = w.replace(/\d{4}-\d{2}-\d{2}/, '날짜'); warnCount[k] = (warnCount[k] ?? 0) + 1; }));
+  const sample = recs[0] ? { firstInquiryDate: recs[0].firstInquiryDate, estimated: recs[0].firstInquiryEstimated, status: recs[0].statusRaw,
+    activities: recs[0].activities.map(a => ({ date: a.date, type: a.type, staff: a.staff, segments: a.segments })) } : null;
+  return NextResponse.json({
+    ok: true, programName: '마감보고 파일', source: 'xlsb', hasHeader: true, header: first.header, rows: used.reduce((a, m) => a + m.rows.length, 0), width: mapping.length,
+    method: 'master', mapping, preview: previewRows(first.rows, mapping, 5), skipped: sk, warnings: warnCount, sample, sheets, skippedSheets: skipped,
+    dates: { future: recs.flatMap(r => r.activities).filter(a => a.future).length, undated: recs.flatMap(r => r.activities).filter(a => !a.date).length },
+  });
+}
+
 export async function POST(req: Request) {
   try {
     const u = await requireUser('upload');
@@ -24,8 +77,9 @@ export async function POST(req: Request) {
     const mode = String(fd.get('mode') ?? 'preview');
     const ref = /^\d{4}-\d{2}-\d{2}$/.test(String(fd.get('ref') ?? '')) ? String(fd.get('ref')) : todayKST();
     const programId = Number(fd.get('program') ?? 0);
+    // -3 = 마감보고 파일 그대로: 시트 이름으로 반을 정해 시트마다 저장
     // -1 = 여러 반이 섞인 파일(반 미지정): 전체 화면에만 반영
-    const prog = programId === -1 ? { id: null as number | null, name: '반 미지정' } : programId === -2 ? { id: null as number | null, name: '개강일 기준 자동 나누기' } : (await listPrograms(u.teamId)).find(p => p.id === programId);
+    const prog = programId === -3 ? { id: null as number | null, name: '마감보고 파일(시트별 반)' } : programId === -1 ? { id: null as number | null, name: '반 미지정' } : programId === -2 ? { id: null as number | null, name: '개강일 기준 자동 나누기' } : (await listPrograms(u.teamId)).find(p => p.id === programId);
     if (!prog) throw new HttpError(400, '모집반을 선택하세요(이 파일이 어느 반 상담 시트인지)');
     const nowS = seasonOf(todayKST());
     // 0 = 모집 연도 자동 나누기(여러 모집 연도가 한 시트에 섞인 파일)
@@ -36,7 +90,7 @@ export async function POST(req: Request) {
     const keyDate = (r: NormRecord) => r.activities.filter(a => a.type === 'registered' && a.date).map(a => a.date!).sort().pop() ?? r.firstInquiryDate ?? null;
     const seasonFor = (r: NormRecord) => { const d = keyDate(r); return d ? seasonOf(d) : (seasonAuto ? nowS : season); };
     // 개강일 기준 자동 나누기: 기준 날짜 다음에 개강하는 반
-    let auto: { programFor?: (r: NormRecord, s: number) => number | null; seasonFor?: (r: NormRecord) => number; names: Map<number, string> } | undefined;
+    let auto: Auto;
     const progs = await listPrograms(u.teamId);
     if (seasonAuto) auto = { seasonFor, names: new Map(progs.map(p => [p.id, p.name])) };
     let startsBySeason: Map<number, Map<number, string>> | null = null;
@@ -59,6 +113,7 @@ export async function POST(req: Request) {
     }
     const file = fd.get('file');
     const text = fd.get('text');
+    if (programId === -3) return await closingReport(u, mode, ref, season, file, fd.get('mapping'), progs, auto);
     let table;
     if (file instanceof File && file.size) {
       if (file.size > MAX_BYTES) throw new HttpError(413, '4MB 이하 파일만 올릴 수 있습니다(나눠서 올려 주세요)');

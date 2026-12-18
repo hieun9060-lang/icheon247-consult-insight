@@ -84,3 +84,54 @@ describe('등록번호로 반 정하기', () => {
     expect(r.registerNo).toBe('3333');
   });
 });
+
+describe('마감보고 파일(여러 시트) 읽기', () => {
+  async function fakeClosingReport(bookType: 'xlsb' | 'xlsx') {
+    const X = await import('xlsx');
+    const head = ['상담번호', '등록번호', '상담일', '상담\n구분', '등록\n구분', '방문일', '반', '이름', '잔액\n문자', '표준\n완납', '사용X', '성별', '학교', '생년월일', '학생번호',
+      '대표보호자\n이름', '대표보호자\n번호', '보호자\n이름', '보호자\n번호', '현금영수증', '상담자', '전화 상담 내용', '방문\n상담자', '방문 상담 내용', '재컨택일', '재컨택 구분',
+      '재컨택 발신 (반영 o)', '재컨택 수신(재상담, 반영 x)', '최신 등록일', '주소', '최초 취소 시점'];
+    const sheet = (rows: (string | number | Date)[][]) => {
+      // 위쪽 요약 13행 + 제목 + 데이터 + 번호만 있는 빈 행
+      const top = Array.from({ length: 13 }, (_, i) => (i === 1 ? ['등록번호', '', '남', '여', '계'] : ['', '', '', '', '']));
+      const blanks = Array.from({ length: 30 }, (_, i) => [rows.length + i + 1]);
+      return X.utils.aoa_to_sheet([...top, head, ...rows, ...blanks], { cellDates: true });
+    };
+    const row = (no: number, code: string, d: string, name: string, tel: string, reg = '') =>
+      [no, code, new Date(d + 'T00:00:00Z'), '전화', reg ? '전화' : '', '', '', name, '', '', '', '남', '가상고', '2009-01-01', tel, '', '', '', '', '', '상담원', '비용 문의 / 일정 안내', '', '', '', '', '', '', reg ? new Date(reg + 'T00:00:00Z') : '', '가상시 가상로 1', ''];
+    const wb = X.utils.book_new();
+    X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([['총 인원'], ['예비고1', 3]]), '고등반');
+    X.utils.book_append_sheet(wb, sheet([row(1, '1111', '2026-11-20', '가나', '010-9000-0001', '2026-11-25'), row(2, '', '2026-11-21', '다라', '010-9000-0002')]), '프리조기');
+    X.utils.book_append_sheet(wb, sheet([row(1, '2222', '2026-12-10', '마바', '010-9000-0003', '2026-12-15')]), '재수조기');
+    X.utils.book_append_sheet(wb, sheet([row(1, '', '2026-12-16', '사아', '010-9000-0004')]), '재수정규');
+    X.utils.book_append_sheet(wb, sheet([row(1, '', '2026-05-19', '자차', '010-9000-0005')]), '윈터스쿨');
+    const out = X.write(wb, { bookType, type: 'array' }) as ArrayBuffer;
+    return out;
+  }
+  for (const bt of ['xlsb', 'xlsx'] as const) it(`${bt}: 상담 시트만 찾아 시트 이름으로 반을 정하고, 번호만 있는 빈 행은 버린다`, async () => {
+    const { readSheets, findMasterSheets, programForSheet } = await import('../lib/engine/parse');
+    const { autoMap } = await import('../lib/engine/mapping');
+    const ms = findMasterSheets(await readSheets(`f.${bt}`, await fakeClosingReport(bt)));
+    const progs = [{ name: '프리조기선발반' }, { name: '조기선발반' }, { name: '재수정규반' }];
+    expect(ms.map(m => [m.sheet, programForSheet(m.sheet, progs)?.name ?? null, m.rows.length])).toEqual([
+      ['프리조기', '프리조기선발반', 2], ['재수조기', '조기선발반', 1], ['재수정규', '재수정규반', 1], ['윈터스쿨', null, 1]]);
+    const m = ms[0], map = autoMap(m.rows, m.header).mapping;
+    expect(map[m.header.indexOf('상담번호')]).toBe('ignore'); // 시트마다 1부터 다시 매기는 행 번호라 고객 묶기에 쓰지 않음
+    expect(map[m.header.indexOf('주소')]).toBe('ignore');
+    expect(map[m.header.indexOf('등록번호')]).toBe('register_no');
+    expect(m.rows[0][m.header.indexOf('상담일')]).toBe('2026-11-20');
+    expect(m.rows[0][m.header.indexOf('최신 등록일')]).toBe('2026-11-25');
+  });
+  it('상담번호가 같아도 다른 시트의 다른 학생은 다른 고객', async () => {
+    const { normalizeRow } = await import('../lib/engine/normalize');
+    const { autoMap } = await import('../lib/engine/mapping');
+    const header = ['상담번호', '상담일', '이름', '학생번호'];
+    const m = autoMap([], header).mapping;
+    const a = normalizeRow(['1', '2026-11-20', '가나', '010-9000-0001'], m, 0, { secret: 'x'.repeat(32), ref: '2026-12-30' })!;
+    const b = normalizeRow(['1', '2026-12-10', '마바', '010-9000-0003'], m, 0, { secret: 'x'.repeat(32), ref: '2026-12-30' })!;
+    expect(a.identKeys.some(k => b.identKeys.includes(k))).toBe(false);
+    // 엑셀이 숫자로 바꿔 앞의 0이 빠진 번호도 같은 사람
+    const c = normalizeRow(['', '2026-12-10', '마바', '1090000003'], m, 0, { secret: 'x'.repeat(32), ref: '2026-12-30' })!;
+    expect(c.identKeys.some(k => b.identKeys.includes(k))).toBe(true);
+  });
+});

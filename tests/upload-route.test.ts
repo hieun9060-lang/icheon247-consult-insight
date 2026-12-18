@@ -1,0 +1,61 @@
+import { describe, it, expect, beforeAll, vi } from 'vitest';
+import { resetDbForTests } from '../lib/server/db';
+import { createTeam, createUser } from '../lib/server/auth';
+import { loadCtx } from '../lib/server/store';
+import { listPrograms } from '../lib/server/programs';
+
+let T = 0, U = 0;
+vi.mock('../lib/server/auth', async orig => {
+  const m = await orig<typeof import('../lib/server/auth')>();
+  return { ...m, requireUser: async () => ({ id: U, teamId: T, role: 'admin', name: '관리자', email: 'r@test.local' }) };
+});
+
+// 가상 마감보고 파일(요약 시트 + 반별 상담 시트 + 윈터스쿨)
+async function fakeFile() {
+  const X = await import('xlsx');
+  const head = ['상담번호', '등록번호', '상담일', '상담\n구분', '등록\n구분', '방문일', '반', '이름', '성별', '학교', '생년월일', '학생번호', '대표보호자\n번호', '상담자', '전화 상담 내용', '최신 등록일', '주소'];
+  const sheet = (rows: unknown[][]) => X.utils.aoa_to_sheet([...Array.from({ length: 13 }, () => ['요약']), head, ...rows, ...Array.from({ length: 20 }, (_, i) => [rows.length + i + 1])], { cellDates: true });
+  const D = (s: string) => new Date(s + 'T00:00:00Z');
+  const r = (no: number, code: string, d: string, nm: string, tel: string, reg?: string) => [no, code, D(d), '전화', reg ? '전화' : '', '', '', nm, '남', '가상고', '2009-01-01', tel, '', '상담원', '비용 문의 / 일정 안내', reg ? D(reg) : '', '가상시 1'];
+  const wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([['총 인원']]), '고등반');
+  X.utils.book_append_sheet(wb, sheet([r(1, '1111', '2026-11-20', '가나', '010-9100-0001', '2026-11-25'), r(2, '', '2026-11-21', '다라', '010-9100-0002')]), '프리조기');
+  X.utils.book_append_sheet(wb, sheet([r(1, '2222', '2026-12-10', '마바', '010-9100-0003', '2026-12-15')]), '재수조기');
+  X.utils.book_append_sheet(wb, sheet([r(1, '', '2026-12-16', '사아', '010-9100-0004')]), '재수정규');
+  X.utils.book_append_sheet(wb, sheet([r(1, '', '2026-05-19', '자차', '010-9100-0005')]), '윈터스쿨');
+  return new File([X.write(wb, { bookType: 'xlsb', type: 'array' }) as ArrayBuffer], '마감보고.xlsb');
+}
+
+describe('업로드: 마감보고 파일 그대로', () => {
+  beforeAll(async () => {
+    if (!process.env.DATABASE_URL) process.env.DATABASE_FILE = ':memory:';
+    await resetDbForTests();
+    T = await createTeam('마감보고'); U = await createUser(T, 'closing@test.local', '관리자', 'admin', 'Passw0rd!!');
+  });
+  const call = async (mode: string) => {
+    const { POST } = await import('../app/api/upload/route');
+    const fd = new FormData();
+    fd.set('mode', mode); fd.set('ref', '2026-12-17'); fd.set('program', '-3'); fd.set('season', '2028'); fd.set('file', await fakeFile());
+    return (await POST(new Request('http://x/api/upload', { method: 'POST', body: fd }))).json();
+  };
+  it('미리보기: 상담 시트 3개만 읽고 나머지 시트는 건너뜀', async () => {
+    const j = await call('preview');
+    expect(j.ok).toBe(true);
+    expect(j.sheets).toEqual([{ sheet: '프리조기', program: '프리조기선발반', rows: 2 }, { sheet: '재수조기', program: '조기선발반', rows: 1 }, { sheet: '재수정규', program: '재수정규반', rows: 1 }]);
+    expect(j.skippedSheets).toEqual(['윈터스쿨']);
+  });
+  it('저장: 시트마다 그 반으로, 상담번호가 같아도 다른 고객', async () => {
+    const j = await call('commit');
+    expect(j.ok).toBe(true);
+    expect(j.report.customersNew).toBe(4);
+    expect(j.report.verification.ok).toBe(true);
+    const ctx = await loadCtx(T), P = await listPrograms(T);
+    const name = (id: number | null) => P.find(p => p.id === id)?.name;
+    expect(ctx.customers.map(c => name(c.programId)).sort()).toEqual(['재수정규반', '조기선발반', '프리조기선발반', '프리조기선발반']);
+    expect(ctx.customers.filter(c => c.season === 2028)).toHaveLength(4);
+    // 다시 올려도 늘지 않음
+    const k = await call('commit');
+    expect(k.report.customersNew).toBe(0);
+    expect((await loadCtx(T)).customers).toHaveLength(4);
+  });
+});

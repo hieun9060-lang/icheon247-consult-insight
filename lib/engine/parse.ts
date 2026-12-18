@@ -104,7 +104,7 @@ const HEADER_KEYWORDS: [RegExp, FieldKey][] = [
 
 // 학원 마스터 상담 시트(상담번호~최초 취소 시점) 열 이름 — 정확히 일치하면 이것이 우선. 'ignore' 는 개인정보·건강·성적·주소 등 분석에 쓰지 않는 열
 const EXACT: Record<string, FieldKey> = {
-  상담번호: 'customer_id', 등록번호: 'register_no', 상담일: 'first_inquiry_date', 상담구분: 'channel', 등록구분: 'register_type', 방문일: 'visit_date', 반: 'track', 이름: 'student_name',
+  상담번호: 'ignore', 등록번호: 'register_no', 상담일: 'first_inquiry_date', 상담구분: 'channel', 등록구분: 'register_type', 방문일: 'visit_date', 반: 'track', 이름: 'student_name',
   잔액문자: 'ignore', 표준완납: 'ignore', 사용X: 'ignore', 성별: 'gender', 학교: 'school', 생년월일: 'birth', 학생번호: 'student_phone',
   대표보호자이름: 'parent_name', 대표보호자번호: 'parent_phone', 보호자이름: 'parent_name', 보호자번호: 'parent_phone', 현금영수증: 'ignore',
   상담자: 'first_counselor', 전화상담내용: 'inquiry_summary', 방문상담자: 'visit_counselor', 방문상담내용: 'visit_summary',
@@ -152,9 +152,16 @@ export async function parseInput(opts: { filename?: string; data?: ArrayBuffer; 
   else if (opts.data && opts.filename) {
     const name = opts.filename.toLowerCase();
     if (name.endsWith('.xlsx')) { rows = await parseXlsx(opts.data); source = 'xlsx'; }
+    else if (name.endsWith('.xlsb') || name.endsWith('.xls')) {
+      // 첫 번째 상담 시트(없으면 첫 시트)
+      const sheets = await readSheets(opts.filename, opts.data);
+      const m = findMasterSheets(sheets)[0];
+      if (m) return { rows: m.rows, header: m.header, source: 'xlsb' };
+      rows = sheets[0]?.rows ?? []; source = 'xlsb';
+    }
     else if (name.endsWith('.tsv') || name.endsWith('.txt')) { rows = parseDelimited(new TextDecoder().decode(opts.data), '\t'); source = 'tsv'; }
     else if (name.endsWith('.csv')) { rows = parseDelimited(decodeKorean(opts.data), ','); source = 'csv'; }
-    else throw new Error('지원하지 않는 파일 형식입니다 (xlsx, csv, tsv)');
+    else throw new Error('지원하지 않는 파일 형식입니다 (xlsx, xlsb, csv, tsv)');
   } else throw new Error('입력이 없습니다');
   rows = rows.filter(r => r.some(c => c && c !== '·'));
   const width = Math.max(0, ...rows.map(r => r.length));
@@ -203,4 +210,84 @@ export async function workbookGrids(buf: ArrayBuffer): Promise<{ name: string; g
     }
     return { name: ws.name, grid };
   });
+}
+
+// ---------- 마감보고 파일(여러 시트) ----------
+export type SheetRows = { name: string; rows: string[][] };
+export type MasterSheet = { sheet: string; header: string[]; rows: string[][] };
+
+const ymd = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+
+/** 통합 문서의 모든 시트를 문자열 표로 읽는다. xlsb·xls 는 SheetJS, xlsx 는 ExcelJS */
+export async function readSheets(filename: string, buf: ArrayBuffer, maxRows = 20000): Promise<SheetRows[]> {
+  const name = filename.toLowerCase();
+  if (name.endsWith('.xlsb') || name.endsWith('.xls')) {
+    const mod = await import('xlsx');
+    const X = ((mod as unknown as { default?: typeof mod }).default ?? mod) as typeof mod;
+    const wb = X.read(new Uint8Array(buf), { type: 'array', cellNF: true, cellText: false, cellFormula: false, cellHTML: false });
+    return wb.SheetNames.map(sn => {
+      const ws = wb.Sheets[sn];
+      if (!ws || !ws['!ref']) return { name: sn, rows: [] };
+      const R = X.utils.decode_range(ws['!ref']);
+      const rows: string[][] = [];
+      for (let r = R.s.r; r <= Math.min(R.e.r, R.s.r + maxRows); r++) {
+        const row: string[] = [];
+        for (let c = 0; c <= Math.min(R.e.c, 200); c++) {
+          const cell = ws[X.utils.encode_cell({ r, c })];
+          if (!cell || cell.v == null) { row.push(''); continue; }
+          if (cell.t === 'd' && cell.v instanceof Date) row.push(ymd(cell.v));
+          else if (cell.t === 'n' && cell.z && X.SSF.is_date(String(cell.z))) row.push(ymd(new Date(Math.round((Number(cell.v) - 25569) * 864e5))));
+          else if (cell.t === 'e') row.push('');
+          else row.push(String(cell.v).replace(/\r\n?/g, '\n').trim());
+        }
+        rows.push(row);
+      }
+      return { name: sn, rows };
+    });
+  }
+  if (name.endsWith('.xlsx')) {
+    const wb = new ExcelJS.Workbook();
+    try { await wb.xlsx.load(buf); } catch { await wb.xlsx.load(await stripComments(buf)); }
+    return wb.worksheets.map(ws => {
+      const rows: string[][] = [];
+      ws.eachRow({ includeEmpty: true }, (row, n) => {
+        if (n > maxRows) return;
+        const vals = row.values as unknown[];
+        const out: string[] = [];
+        for (let i = 1; i < vals.length; i++) out.push(clean(vals[i]));
+        rows.push(out);
+      });
+      return { name: ws.name, rows };
+    });
+  }
+  throw new Error('통합 문서(xlsx·xlsb·xls)만 시트별로 읽을 수 있습니다');
+}
+
+/** 마감보고 상담 시트 찾기: 위쪽 40행 안에 마스터 상담 시트 제목 행(정확히 맞는 열 10개 이상)이 있는 시트.
+ *  데이터는 제목 아래 행 중 상담일·이름·연락처 등 실제 내용이 있는 행만(미리 번호만 매겨 둔 빈 행은 버림) */
+export function findMasterSheets(sheets: SheetRows[]): MasterSheet[] {
+  const out: MasterSheet[] = [];
+  for (const sh of sheets) {
+    const h = sh.rows.slice(0, 40).findIndex(r => r.filter(c => c && exactHeaderKey(c)).length >= 10);
+    if (h < 0) continue;
+    const width = sh.rows[h].length;
+    let last = width; while (last > 0 && !sh.rows[h][last - 1]) last--;
+    const header = sh.rows[h].slice(0, last);
+    const keys = header.map(c => headerKey(c) ?? 'ignore');
+    const useful = keys.map((k, i) => (k !== 'ignore' && k !== 'customer_id' && k !== 'register_no' ? i : -1)).filter(i => i >= 0);
+    const sig = header.join('\u0001');
+    const rows = sh.rows.slice(h + 1)
+      .map(r => { const x = r.slice(0, last); while (x.length < last) x.push(''); return x; })
+      .filter(r => r.join('\u0001') !== sig && useful.some(i => r[i] && r[i] !== '·' && r[i] !== '0'));
+    out.push({ sheet: sh.name, header, rows });
+  }
+  return out;
+}
+
+/** 시트 이름 ↔ 모집반 이름: 공백·'재수'·'선발'·'반'을 빼고 비교(재수조기 ↔ 조기선발반, 재수정규 ↔ 재수정규반) */
+export const programKey = (s: string) => s.replace(/\s|재수|선발|반/g, '');
+export function programForSheet<T extends { name: string }>(sheet: string, programs: T[]): T | null {
+  const k = programKey(sheet);
+  if (!k) return null;
+  return programs.find(p => programKey(p.name) === k) ?? null;
 }

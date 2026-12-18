@@ -32,7 +32,9 @@ export function maskText(text: string, knownNames: string[]): { text: string; co
 }
 
 export function normPhone(v: string): string {
-  const d = (v || '').replace(/\D/g, '').replace(/^82/, '0');
+  let d = (v || '').replace(/\D/g, '').replace(/^82/, '0');
+  // 엑셀이 숫자로 저장해 앞의 0이 빠진 휴대폰 번호(10xxxxxxxx)
+  if (d.length === 10 && d.startsWith('10')) d = '0' + d;
   return d.length >= 9 ? d : '';
 }
 

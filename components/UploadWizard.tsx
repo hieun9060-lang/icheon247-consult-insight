@@ -2,17 +2,18 @@
 import { useState } from 'react';
 import { FIELDS, FieldKey, PII_FIELDS } from '../lib/engine/fields';
 
-type Preview = { rows: number; width: number; method: string; mapping: FieldKey[]; preview: string[][]; header: string[] | null; skipped: number; warnings: Record<string, number>; source: string;
+type Sheets = { sheet: string; program: string; rows: number }[];
+type Preview = { sheets?: Sheets; skippedSheets?: string[]; rows: number; width: number; method: string; mapping: FieldKey[]; preview: string[][]; header: string[] | null; skipped: number; warnings: Record<string, number>; source: string;
   sample: { firstInquiryDate: string | null; estimated: boolean; status: string; activities: { date: string | null; type: string; staff: string; segments: { text: string; role: string }[] }[] } | null; dates: { future: number; undated: number } };
 type Report = { uploadId: number; rowsRead: number; rowsSkipped: number; customersNew: number; customersUpdated: number; duplicateRowsMerged: number; activitiesInserted: number; activitiesDuplicate: number;
   statusChanges: number; dncBlocked: number; dncNew: number; piiColumnsDropped: string[]; ignoredColumns: number; maskedInText: number; warnings: { row: number; msg: string }[];
-  verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] }; programName?: string; programMovesIn?: number; programMovesBack?: number; activitiesAdopted?: number; autoSplit?: Record<string, number>; seasonSplit?: Record<string, number>; seasonMoved?: number; regCodeRows?: number };
+  verification: { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] }; programName?: string; programMovesIn?: number; programMovesBack?: number; activitiesAdopted?: number; autoSplit?: Record<string, number>; seasonSplit?: Record<string, number>; seasonMoved?: number; regCodeRows?: number; sheets?: Sheets; skippedSheets?: string[] };
 const ROLE: Record<string, string> = { question: '고객 질문', guidance: '상담원 안내', event: '이벤트', note: '메모' };
 const TYPE: Record<string, string> = { inquiry: '최초 문의', note: '상담', no_answer: '부재', visit_booked: '방문 예약', visited: '방문 완료', applied: '접수', registered: '등록', refunded: '환불', hold: '보류', recontact: '재컨택', dnc: '재컨택 금지', other: '기타' };
 const METHOD: Record<string, string> = { master: '학원 마스터 상담 시트 열 이름으로 인식', preset: '이천247 상담일지(21열) 형식으로 인식', header: '첫 행 제목으로 인식', content: '내용 패턴으로 추정', manual: '직접 지정' };
 
 export function UploadWizard({ today, programs, defaultProgram, seasons, defaultSeason }: { today: string; programs: { id: number; name: string }[]; defaultProgram: number | null; seasons: number[]; defaultSeason: number }) {
-  const [prog, setProg] = useState<number>(defaultProgram ?? 0);
+  const [prog, setProg] = useState<number>(-3);
   const [season, setSeason] = useState<number>(defaultSeason);
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState('');
@@ -48,12 +49,13 @@ export function UploadWizard({ today, programs, defaultProgram, seasons, default
             {seasons.map(s => <option key={s} value={s}>{s} 모집 ({s - 2}.11 ~ {s - 1}.10){s === defaultSeason ? ' — 올해' : ''}</option>)}
             <option value={0}>여러 모집 연도가 한 시트에 — 날짜 기준 자동 나누기(등록한 고객은 등록일, 아니면 상담일)</option></select></label>
           <label className="f">모집반 (필수 — 이 파일이 어느 반 상담 시트인지)<select value={prog} onChange={e => setProg(Number(e.target.value))} required>
-            <option value={0}>— 모집반 선택 —</option>{programs.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            <option value={-3}>마감보고 파일 그대로 — 시트 이름으로 반 자동(프리조기·재수조기·재수정규)</option>
+            <option value={0}>— 한 반 시트만 올릴 때: 모집반 선택 —</option>{programs.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             <option value={-2}>여러 반이 한 시트에 — 개강일 기준 자동 나누기(등록한 고객은 등록일, 아니면 상담일)</option>
             <option value={-1}>여러 반이 섞인 파일(반 미지정 — 전체 화면에만 반영)</option></select></label>
           </div>
           <div className="row">
-            <label className="f">파일 (XLSX · CSV · TSV, 4MB 이하)<input type="file" accept=".xlsx,.csv,.tsv,.txt" onChange={e => { setFile(e.target.files?.[0] ?? null); }} /></label>
+            <label className="f">파일 (마감보고 XLSB · XLSX · CSV, 4MB 이하)<input type="file" accept=".xlsb,.xlsx,.xls,.csv,.tsv,.txt" onChange={e => { setFile(e.target.files?.[0] ?? null); }} /></label>
             <label className="f">기준일 (연도 없는 “12/5” 날짜 해석 기준 — 보통 자료를 뽑은 날)<input type="date" value={ref} onChange={e => setRef(e.target.value)} /></label>
           </div>
           <label className="f">또는 엑셀에서 행을 복사해 그대로 붙여넣기 (제목 행 없어도 됨)
@@ -65,8 +67,9 @@ export function UploadWizard({ today, programs, defaultProgram, seasons, default
       {err && <p className="alert err">{err}</p>}
       {pv && (
         <div className="card grid">
-          <div className="row"><h2 style={{ margin: 0 }}>2. 컬럼 매핑 확인</h2><span className="tag good">{season === 0 ? '모집 연도 자동' : `${season} 모집`} · {prog === -1 ? '반 미지정' : prog === -2 ? '개강일 기준 자동 나누기' : programs.find(p => p.id === prog)?.name}</span><span className="tag">{METHOD[pv.method] ?? pv.method}</span><span className="tag">{pv.rows}행 · {pv.width}열</span><div className="spacer" />
+          <div className="row"><h2 style={{ margin: 0 }}>2. 컬럼 매핑 확인</h2><span className="tag good">{season === 0 ? '모집 연도 자동' : `${season} 모집`} · {prog === -3 ? '마감보고 파일(시트별 반)' : prog === -1 ? '반 미지정' : prog === -2 ? '개강일 기준 자동 나누기' : programs.find(p => p.id === prog)?.name}</span><span className="tag">{METHOD[pv.method] ?? pv.method}</span><span className="tag">{pv.rows}행 · {pv.width}열</span><div className="spacer" />
             <button className="btn" onClick={() => setPv(null)}>처음으로</button></div>
+          {pv.sheets && <p className="alert ok">읽을 상담 시트: {pv.sheets.map(x => `${x.sheet} → ${x.program} ${x.rows}행`).join(' · ')}{pv.skippedSheets?.length ? ` (읽지 않는 시트: ${pv.skippedSheets.join(', ')})` : ''}. 아래 매핑은 첫 시트 기준이며 모든 상담 시트에 똑같이 적용됩니다.</p>}
           <p className="note">각 열이 무엇인지 확인하세요. <span className="pii">개인정보</span> 표시 열은 저장되지 않습니다. 모르는 열은 ‘사용 안 함’으로 두면 버려집니다. 미리보기 값은 가려진 상태입니다.</p>
           <div className="mapping"><table className="t"><thead><tr>{mapping.map((m, i) => (
             <th key={i}><div className="note">{pv.header?.[i] ?? `${i + 1}열`}</div>
@@ -100,6 +103,7 @@ export function UploadWizard({ today, programs, defaultProgram, seasons, default
             <tr><td>읽은 행 / 건너뛴 행</td><td className="n">{rep.rowsRead} / {rep.rowsSkipped}</td></tr>
             <tr><td>신규 고객 / 기존 고객 갱신 / 파일 내 중복 병합</td><td className="n">{rep.customersNew} / {rep.customersUpdated} / {rep.duplicateRowsMerged}</td></tr>
             <tr><td>새 상담 기록 / 이미 있던 기록(중복 제외)</td><td className="n">{rep.activitiesInserted} / {rep.activitiesDuplicate}</td></tr>
+            {rep.sheets && <tr><td>시트별로 저장한 행</td><td className="n">{rep.sheets.map(x => `${x.sheet} → ${x.program} ${x.rows}`).join(' · ')}{rep.skippedSheets?.length ? ` (읽지 않은 시트: ${rep.skippedSheets.join(', ')})` : ''}</td></tr>}
             {rep.seasonSplit && <tr><td>모집 연도별로 나눈 결과(행 수)</td><td className="n">{Object.entries(rep.seasonSplit).sort().map(([k, v]) => `${k} 모집 ${v}`).join(' · ')}{rep.seasonMoved ? ` (예전에 다른 모집 연도로 올라간 고객 ${rep.seasonMoved}명을 옮김)` : ''}</td></tr>}
             {rep.autoSplit && <tr><td>개강일 기준으로 나눈 결과(행 수)</td><td className="n">{Object.entries(rep.autoSplit).map(([k, v]) => `${k} ${v}`).join(' · ')}{rep.regCodeRows != null ? ` (그중 등록번호로 정한 행 ${rep.regCodeRows})` : ''}</td></tr>}
             <tr><td>반 지정 없이 올렸던 기존 상담 기록 중 이 반으로 정리된 건수</td><td className="n">{rep.activitiesAdopted ?? 0}</td></tr>

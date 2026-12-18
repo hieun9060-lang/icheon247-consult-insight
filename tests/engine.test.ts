@@ -143,7 +143,7 @@ describe('업로드용 양식(마스터 시트 순서)', () => {
     expect(t.rows).toHaveLength(4);
     const m = autoMap(t.rows, t.header);
     expect(m.method).toBe('master');
-    expect(m.mapping).toEqual(['customer_id', 'first_inquiry_date', 'channel', 'register_type', 'visit_date', 'track', 'student_name', 'gender', 'student_phone',
+    expect(m.mapping).toEqual(['ignore', 'first_inquiry_date', 'channel', 'register_type', 'visit_date', 'track', 'student_name', 'gender', 'student_phone',
       'parent_name', 'parent_phone', 'parent_name', 'parent_phone', 'first_counselor', 'inquiry_summary', 'visit_counselor', 'visit_summary',
       'recontact_on', 'recontact_round', 'recontact_out', 'recontact_in', 'register_date', 'course', 'latest_note', 'latest_note', 'cancel_date']);
     const recs = t.rows.map((r, i) => normalizeRow(r, m.mapping, i, { secret: 's', ref: '2026-12-07' })!);

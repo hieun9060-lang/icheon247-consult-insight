@@ -23,8 +23,7 @@ export default async function Upload() {
   return (
     <>
       <h1>상담 자료 업로드</h1>
-      <p className="sub">모집반(프리조기선발반·조기선발반·재수정규반)마다 그 반 상담 시트를 따로 올립니다. 같은 고객이 다시 올라오면 연락처 해시로 묶어 누적 반영(upsert)합니다. 이미 있는 상담 기록은 다시 쌓이지 않습니다.</p>
-      <p className="alert ok noprint">정확한 분석을 위해 <a href="/upload-template.xlsx" download="이천247 상담일지 업로드 양식.xlsx"><b>업로드용 상담일지 양식</b></a>에 맞춰 올려 주세요. 양식의 제목을 그대로 두면 열이 자동으로 정확히 연결됩니다.</p>
+      <p className="sub">학원 <b>마감보고 파일</b>(xlsb·xlsx)을 열 정리 없이 그대로 올립니다. 앱이 상담 시트(프리조기·재수조기·재수정규)만 찾아 시트 이름으로 반을 정하고, 분석에 필요한 열만 읽습니다. 요약·총명단·윈터스쿨·썸머스쿨 시트와 주소·생년월일·학교·건강·성적 열은 읽지 않으며, 이름·연락처는 저장하지 않습니다(같은 고객 묶기용 암호값만). 같은 파일을 매일 다시 올려도 이미 있는 기록은 다시 쌓이지 않습니다.</p>
       {ups.some(x => !x.program_id) && <p className="alert">모집반을 지정하지 않고 올린 업로드가 {ups.filter(x => !x.program_id).length}건 있습니다(모집반 기능 이전 자료). <b>지우지 말고 그대로 두세요.</b> 앞으로 반별 시트를 올리면 그 시트에 들어 있는 고객과 상담 기록이 자동으로 그 반으로 정리됩니다. 어느 반 시트에도 없는 기록만 ‘반 미지정’으로 남아 전체(누적) 화면에 포함됩니다.</p>}
       <UploadWizard today={todayKST()} programs={programs.map(p => ({ id: p.id, name: p.name }))} defaultProgram={cur?.id ?? null} seasons={[seasonOf(todayKST()), seasonOf(todayKST()) - 1, seasonOf(todayKST()) - 2]} defaultSeason={seasonOf(todayKST())} />
       <div className="card section"><h2>업로드 이력</h2>
