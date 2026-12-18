@@ -3,7 +3,7 @@ import { UploadWizard } from '../../../components/UploadWizard';
 import { todayKST, seasonOf, BASE_SEASON } from '../../../lib/engine/dates';
 import { db } from '../../../lib/server/db';
 import { can } from '../../../lib/server/auth';
-import { deleteUpload } from '../../../lib/server/store';
+import { deleteUpload, deleteAllUploads } from '../../../lib/server/store';
 import { revalidatePath } from 'next/cache';
 import { requireUser } from '../../../lib/server/auth';
 import { listPrograms, currentProgram } from '../../../lib/server/programs';
@@ -13,6 +13,13 @@ async function del(fd: FormData) {
   const u = await requireUser('delete_data');
   if (String(fd.get('confirm')) !== '삭제') return;
   await deleteUpload(u.teamId, Number(fd.get('id')), u.id);
+  revalidatePath('/upload');
+}
+async function delAll(fd: FormData) {
+  'use server';
+  const u = await requireUser('delete_data');
+  if (String(fd.get('confirm')) !== '업로드 모두 삭제') return;
+  await deleteAllUploads(u.teamId, u.id);
   revalidatePath('/upload');
 }
 export default async function Upload() {
@@ -33,6 +40,8 @@ export default async function Upload() {
               <td>{r ? `신규 ${r.customersNew} · 갱신 ${r.customersUpdated} · 기록 +${r.activitiesInserted}${r.programMovesIn ? ` · 다른 반에서 이동 ${r.programMovesIn}` : ''}` : ''} {r && (r.verification.ok ? <span className="tag good">검증 통과</span> : <span className="tag bad">검증 불일치</span>)}</td>
               <td>{can(u.role, 'delete_data') && <form action={del} className="row"><input type="hidden" name="id" value={x.id} /><input name="confirm" placeholder="‘삭제’ 입력" size={7} /><button className="btn danger">이 업로드 삭제</button></form>}</td></tr>); })}</tbody></table>
         <p className="note">업로드를 삭제하면 그 업로드로 생긴 상담 기록이 지워지고, 기록이 남지 않은 고객도 삭제됩니다(재컨택 금지 고객은 보호 목록으로 유지).</p>
+        {can(u.role, 'delete_data') && ups.length > 0 && <form action={delAll} className="row section"><input name="confirm" placeholder="‘업로드 모두 삭제’ 입력" size={16} /><button className="btn danger">업로드 모두 삭제(다시 올리기 전)</button>
+          <span className="note">모든 업로드를 위와 같은 방식으로 지웁니다. 재컨택 금지 고객, 회의 기록, 응대 문구, 실행과제, 반 개강일, 인원현황은 남습니다.</span></form>}
       </div>
     </>
   );

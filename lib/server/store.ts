@@ -356,3 +356,10 @@ export async function deleteAllTeamData(teamId: number, userId: number) {
 export async function statusHistory(teamId: number, cid: number) {
   return (await db()).all<Row>('SELECT from_status, to_status, raw, at_date, changed_by, reason, blocked, created_at FROM status_history WHERE team_id = ? AND customer_id = ? ORDER BY id', teamId, cid);
 }
+
+/** 업로드를 모두 지우고 다시 올릴 때: 업로드마다 deleteUpload 와 같게 지운다(재컨택 금지 고객·회의·응대 문구·실행과제는 유지) */
+export async function deleteAllUploads(teamId: number, userId: number) {
+  const ids = (await (await db()).all<Row>('SELECT id FROM uploads WHERE team_id = ? ORDER BY id DESC', teamId)).map(r => n(r.id));
+  for (const id of ids) await deleteUpload(teamId, id, userId);
+  return ids.length;
+}

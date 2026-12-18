@@ -51,11 +51,24 @@ describe('업로드: 마감보고 파일 그대로', () => {
     expect(j.report.verification.ok).toBe(true);
     const ctx = await loadCtx(T), P = await listPrograms(T);
     const name = (id: number | null) => P.find(p => p.id === id)?.name;
-    expect(ctx.customers.map(c => name(c.programId)).sort()).toEqual(['재수정규반', '조기선발반', '프리조기선발반', '프리조기선발반']);
+    expect(ctx.customers.map(c => name(c.programId ?? null)).sort()).toEqual(['재수정규반', '조기선발반', '프리조기선발반', '프리조기선발반']);
     expect(ctx.customers.filter(c => c.season === 2028)).toHaveLength(4);
     // 다시 올려도 늘지 않음
     const k = await call('commit');
     expect(k.report.customersNew).toBe(0);
     expect((await loadCtx(T)).customers).toHaveLength(4);
+  });
+});
+
+describe('업로드 모두 삭제', () => {
+  it('업로드와 상담 기록은 지우고 재컨택 금지 고객은 남긴다', async () => {
+    const { deleteAllUploads, importRows } = await import('../lib/server/store');
+    const T2 = await createTeam('전체삭제'); const U2 = await createUser(T2, 'wipe@test.local', '관리자', 'admin', 'Passw0rd!!');
+    const m = ['first_inquiry_date', 'student_name', 'student_phone', 'inquiry_summary', 'status'] as const;
+    await importRows(T2, U2, [['2026-11-20', '가나', '010-9200-0001', '비용 문의', ''], ['2026-11-21', '다라', '010-9200-0002', '연락하지 말아 달라', '재컨택금지']], [...m], '2026-12-17', 'tsv', null, 2028);
+    expect(await deleteAllUploads(T2, U2)).toBe(1);
+    const ctx = await loadCtx(T2);
+    expect(ctx.activities).toHaveLength(0);
+    expect(ctx.customers.map(c => c.dnc)).toEqual([true]);
   });
 });
