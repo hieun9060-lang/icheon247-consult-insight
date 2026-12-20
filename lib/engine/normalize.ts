@@ -47,6 +47,8 @@ export interface NormRecord {
   rowIndex: number; course: string; registerType: string; recontactKind: string;
   /** 등록번호(등록한 반 코드) — 저장하지 않고 반 정하기에만 사용 */
   registerNo: string;
+  /** 예전 방식 식별 키(찾기만, 새로 저장하지 않음) */
+  legacyKeys: string[];
   /** 입소일, 퇴소(1~3차: 날짜·구분) — 마감보고 파일 */
   admitDate: string | null; exits: { date: string | null; kind: string }[];
   identKeys: string[];           // HMAC(연락처/고객번호)
@@ -96,10 +98,16 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   let masked = 0;
   const mask = (t: string) => { const r = maskText(t, names); masked += r.count; return r.text; };
 
+  // 같은 고객 판별: 학생 번호, 보호자 번호+학생 이름(형제·쌍둥이가 보호자 번호를 같이 써도 다른 고객으로), 고객번호
+  const sname = get('student_name').replace(/\s/g, '');
+  const parentTels = getAll('parent_phone').map(normPhone).filter(Boolean);
   const identKeys = [
-    ...[...getAll('student_phone'), ...getAll('parent_phone')].map(normPhone).filter(Boolean).map(p => hmac(opts.secret, 'tel:' + p)),
+    ...getAll('student_phone').map(normPhone).filter(Boolean).map(p => hmac(opts.secret, 'tel:' + p)),
+    ...parentTels.map(p => hmac(opts.secret, sname ? `tel:${p}|n:${sname}` : 'tel:' + p)),
     ...getAll('customer_id').map(c => hmac(opts.secret, 'id:' + c.trim())),
   ];
+  // 예전 방식(보호자 번호만)으로 저장된 고객을 찾을 때만 쓰는 키
+  const legacyKeys = sname ? parentTels.map(p => hmac(opts.secret, 'tel:' + p)) : [];
   if (!identKeys.length) {
     if (!names.length) return null;
     warnings.push('연락처·고객번호가 없어 중복 판별이 약합니다(이름 해시 사용)');
@@ -236,7 +244,7 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   if (rcRaw && !rc) warnings.push(`재컨택 예정일 "${rcRaw}" 을(를) 날짜로 읽지 못함`);
 
   return {
-    rowIndex, identKeys, registerType: regType, registerNo: get('register_no').trim(),
+    rowIndex, identKeys, legacyKeys, registerType: regType, registerNo: get('register_no').trim(),
     admitDate: get('admit_date') ? parseDate(get('admit_date'), opts.ref)?.date ?? null : null,
     exits: ([1, 2, 3] as const).map(i => ({ date: get(`exit${i}_date` as FieldKey) ? parseDate(get(`exit${i}_date` as FieldKey), opts.ref)?.date ?? null : null, kind: get(`exit${i}_kind` as FieldKey).trim() }))
       .filter(x => x.date || (x.kind && x.kind !== '-' && x.kind !== '·')),

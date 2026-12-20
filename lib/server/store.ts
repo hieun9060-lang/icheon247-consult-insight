@@ -79,6 +79,8 @@ export async function importRows(teamId: number, userId: number, rows: string[][
       const baseKeys = r.identKeys;
       r.identKeys = baseKeys.map(k => keyFor(k, rs));
       for (const k of r.identKeys) { cid = ident.get(k); if (cid) break; }
+      // 예전 방식(보호자 번호만)으로 저장된 같은 학생 — 이번 파일에서 이미 다른 학생(형제 등)이 차지했으면 새 고객
+      if (!cid) for (const k of r.legacyKeys ?? []) { const c = ident.get(keyFor(k, rs)); if (c && !seenThisUpload.has(c)) { cid = c; break; } }
       // 모집 연도 자동 나누기: 예전에 다른 모집 연도로 잘못 올라간 같은 고객이면 이 연도로 옮긴다(기록 중복 방지)
       if (!cid && seasonAuto) {
         for (const os of otherSeasons(rs)) {
