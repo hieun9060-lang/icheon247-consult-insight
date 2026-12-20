@@ -109,11 +109,11 @@ const EXACT: Record<string, FieldKey> = {
   대표보호자이름: 'parent_name', 대표보호자번호: 'parent_phone', 보호자이름: 'parent_name', 보호자번호: 'parent_phone', 현금영수증: 'ignore',
   상담자: 'first_counselor', 전화상담내용: 'inquiry_summary', 방문상담자: 'visit_counselor', 방문상담내용: 'visit_summary',
   재컨택일: 'recontact_on', 재컨택구분: 'recontact_round', '재컨택발신반영o': 'recontact_out', '재컨택수신재상담,반영x': 'recontact_in',
-  최신등록일: 'register_date', 등록문자: 'ignore', 지난등록일: 'ignore', 예정일: 'ignore', 입소일: 'ignore', 숙소확인: 'ignore',
+  최신등록일: 'register_date', 등록문자: 'ignore', 지난등록일: 'ignore', 예정일: 'ignore', 입소일: 'admit_date', 숙소확인: 'ignore',
   '코스픽기본/표준/밀착': 'course', 코스픽: 'course', 특이사항: 'latest_note', 수강료할인상세내역일회성할인프로모션적용후삭제함: 'latest_note', 수강료할인상세내역: 'latest_note',
   '메디컬룸O/X': 'ignore', 메디컬룸: 'ignore', 기타: 'ignore', 반배정기준: 'ignore', 국: 'ignore', 수: 'ignore', 영: 'ignore', 탐1: 'ignore', 탐2: 'ignore',
   제출한성적표: 'ignore', 사전조사: 'ignore', LMCT: 'ignore', 결핵검사: 'ignore', 공항픽업: 'ignore', 주소: 'ignore',
-  '1차퇴소일': 'ignore', '1차구분': 'ignore', '1차사유': 'ignore', '2차퇴소일': 'ignore', '2차구분': 'ignore', '2차사유': 'ignore', '3차퇴소일': 'ignore', '3차구분': 'ignore', '3차사유': 'ignore',
+  '1차퇴소일': 'exit1_date', '1차구분': 'exit1_kind', '1차사유': 'ignore', '2차퇴소일': 'exit2_date', '2차구분': 'exit2_kind', '2차사유': 'ignore', '3차퇴소일': 'exit3_date', '3차구분': 'exit3_kind', '3차사유': 'ignore',
   입소전형: 'ignore', 재원기간: 'ignore', 최초취소시점: 'cancel_date',
 };
 export function exactHeaderKey(cell: string): FieldKey | undefined { return EXACT[cell.replace(/[\s()]/g, '')]; }

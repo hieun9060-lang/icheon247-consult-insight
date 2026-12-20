@@ -59,7 +59,10 @@ export async function importRows(teamId: number, userId: number, rows: string[][
     // 같은 학생의 다른 모집 연도 식별 키(모집 연도 자동 나누기에서, 예전에 다른 연도로 올린 고객을 찾아 옮길 때 사용)
     const keyFor = (k: string, s: number) => (s === BASE_SEASON ? k : `${k}:S${s}`);
     const otherSeasons = (s: number) => [BASE_SEASON, BASE_SEASON - 1, BASE_SEASON - 2, BASE_SEASON - 3, BASE_SEASON + 1, BASE_SEASON + 2].filter(x => x !== s);
-    const knownActs = new Set((await d.all<{ hash: string }>('SELECT hash FROM activities WHERE team_id = ?', teamId)).map(r => r.hash));
+    // 기록 지문 → 고객. 지문은 고객마다 따로 만든다(같은 날 '등록'처럼 문구가 같은 다른 학생의 기록이 하나로 합쳐지지 않게).
+    // 예전 방식(고객 구분 없는 지문)으로 저장된 기록은 같은 고객일 때만 같은 기록으로 본다.
+    const knownActs = new Map((await d.all<{ hash: string; c: number }>('SELECT hash, customer_id AS c FROM activities WHERE team_id = ?', teamId)).map(r => [r.hash, n(r.c)] as [string, number]));
+    const actSecret = secret;
     const touched = new Set<number>(), seenThisUpload = new Set<number>();
     const pendingActs: Param[][] = [];
     const pendingIdents: Param[][] = [];
@@ -135,15 +138,20 @@ export async function importRows(teamId: number, userId: number, rows: string[][
         if (mapping.includes('register_type')) { sets.push("reg_type = COALESCE(NULLIF(?, ''), reg_type)"); ps.push(r.registerType); }
         if (mapping.includes('recontact_round')) { sets.push("recontact_kind = COALESCE(NULLIF(?, ''), recontact_kind)"); ps.push(r.recontactKind); }
         if (mapping.includes('recontact_date')) { sets.push('next_contact_date = CASE WHEN dnc = 1 THEN NULL ELSE ? END'); ps.push(r.recontactDate); }
+        // 입소·퇴소: 파일이 기준(칸을 비우면 해제)
+        if (mapping.includes('admit_date')) { sets.push('admit_date = ?'); ps.push(r.admitDate); }
+        if (mapping.some(m => m.startsWith('exit'))) { sets.push('exits_json = ?'); ps.push(r.exits.length ? JSON.stringify(r.exits) : null); }
         await d.run(`UPDATE customers SET ${sets.join(', ')} WHERE id = ?`, ...ps, cid);
       }
       for (const k of r.identKeys) if (!ident.has(k)) { ident.set(k, cid); pendingIdents.push([teamId, k, cid]); }
       seenThisUpload.add(cid); touched.add(cid);
 
       for (const a of r.activities) {
-        if (knownActs.has(a.hash)) { rep.activitiesDuplicate++; dupHashes.push(a.hash); if (progAuto && pid) (retag.get(pid) ?? retag.set(pid, []).get(pid)!).push(a.hash); if (seasonAuto) (reown.get(cid) ?? reown.set(cid, []).get(cid)!).push(a.hash); continue; }
-        knownActs.add(a.hash); rep.activitiesInserted++;
-        pendingActs.push([teamId, cid, uploadId, a.date, a.dateInferred ? 1 : 0, a.future ? 1 : 0, a.staff, a.type, a.source, a.text, JSON.stringify(a.segments), a.hash, progAuto ? pid : null]);
+        const nh = hmac(actSecret, `c${cid}|${a.hash}`);
+        const stored = knownActs.has(nh) ? nh : knownActs.get(a.hash) === cid || (seasonAuto && knownActs.has(a.hash)) ? a.hash : null;
+        if (stored) { rep.activitiesDuplicate++; dupHashes.push(stored); if (progAuto && pid) (retag.get(pid) ?? retag.set(pid, []).get(pid)!).push(stored); if (seasonAuto) (reown.get(cid) ?? reown.set(cid, []).get(cid)!).push(stored); continue; }
+        knownActs.set(nh, cid); rep.activitiesInserted++;
+        pendingActs.push([teamId, cid, uploadId, a.date, a.dateInferred ? 1 : 0, a.future ? 1 : 0, a.staff, a.type, a.source, a.text, JSON.stringify(a.segments), nh, progAuto ? pid : null]);
       }
       await flush(d, pendingIdents, pendingActs, 150);
       await applyStatus(d, teamId, cid, r.statusType, r.statusRaw, r.statusDate, `upload:${uploadId}`, rep);
@@ -285,6 +293,7 @@ export async function loadCtx(teamId: number): Promise<Ctx> {
     recontactRounds: [r.recontact1, r.recontact2, r.recontact3].map(v => (v as string) ?? null),
     programId: r.program_id == null ? null : n(r.program_id), firstProgramId: r.first_program_id == null ? null : n(r.first_program_id),
     season: r.season == null ? BASE_SEASON : n(r.season),
+    admitDate: (r.admit_date as string) ?? null, exits: r.exits_json ? JSON.parse(String(r.exits_json)) : [],
   }));
   // 상담 기록의 반 = 그 기록이 처음 올라온 업로드의 반(행을 다른 반 시트로 옮겨도 바뀌지 않음)
   const activities: Act[] = (await d.all<Row>('SELECT a.customer_id, a.date, a.type, a.staff, a.source, a.text, a.segments_json, COALESCE(a.program_id, u.program_id) AS program_id FROM activities a LEFT JOIN uploads u ON u.id = a.upload_id WHERE a.team_id = ?', teamId)).map(r => ({

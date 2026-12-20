@@ -1,4 +1,4 @@
-import type { Ctx } from './analyze';
+import type { Ctx, Cust } from './analyze';
 import { period, periodSeries, cumulative } from './analyze';
 import { intentsInRange } from './intents';
 import { programCompare, scopeCtx, type ProgramLite } from './programs';
@@ -85,3 +85,40 @@ function lastYearDay(d: string) {
   return `${y}-${md}`;
 }
 export { periodStart, shiftPeriod };
+
+// ---------- 모집 누적 통계(마감보고 '누적통계현황'과 같은 기준) ----------
+export type RecruitStats = {
+  season: number; asOf: string; from: string;
+  inquiry: number; visit: number; registered: number; cancelled: number; admitted: number; left: number; expelled: number; enrolled: number;
+  regRate: number | null; cancelRate: number | null; leaveRate: number | null;
+};
+const isExpel = (k: string) => /제적/.test(k);
+const isRefundBeforeEntry = (k: string) => /등원\s?전\s?환불|입소\s?전\s?환불/.test(k);
+/** 모집 연도 시작(11/01)부터 asOf 까지.
+ *  접수 = 그 기간에 처음 상담한 고객(상담 구분 '방문' = 직접 찾아온 경우는 방문으로만 셈) · 방문 = 방문 상담(설명회 참석만은 제외)
+ *  등록 = 등록일이 asOf 이전(취소한 고객 포함, 9~10월에 문의하고 11월에 등록해도 포함) · 취소 = 최초 취소 시점
+ *  입소 = 입소일 · 퇴소/제적 = 1~3차 퇴소 구분(제적은 제적, 등원 전 환불은 취소로 이미 셈) · 재원생 = 등록 − 취소 − 퇴소 − 제적 */
+export function recruitStats(ctx: Ctx, season: number, asOf: string): RecruitStats {
+  const from = seasonStart(season);
+  const inWin = (d: string | null | undefined) => !!d && d >= from && d <= asOf;
+  const upTo = (d: string | null | undefined) => !!d && d <= asOf;
+  // 등록·취소는 시트의 칸(최신 등록일·등록 구분·최초 취소 시점·상태)으로만 센다 — 상담 문장 속 '환불 규정 문의' 같은 말은 세지 않음
+  const firstOf = (t: string) => { const m = new Map<number, string>(); for (const a of ctx.activities) if (a.type === t && a.source === 'status' && a.date && (!m.has(a.customerId) || a.date < m.get(a.customerId)!)) m.set(a.customerId, a.date); return m; };
+  const reg = firstOf('registered'), ref = firstOf('refunded'), vis = new Set(ctx.activities.filter(a => a.type === 'visited' && inWin(a.date)).map(a => a.customerId));
+  // 반별 화면: 접수는 처음 문의한 반에서, 등록·입소 등은 지금 있는 반에서 센다
+  const inquiry = ctx.customers.filter(c => !c.movedFrom && inWin(c.firstInquiryDate) && c.channel.trim() !== '방문').length;
+  const cs = ctx.customers.filter(c => !c.movedTo);
+  const registered = cs.filter(c => upTo(reg.get(c.id))).length;
+  const cancelled = cs.filter(c => upTo(ref.get(c.id))).length; // 최초 취소 시점(날짜) 또는 1~3차 구분 '등원전환불'
+  const admitted = cs.filter(c => upTo(c.admitDate)).length;
+  const exitsOf = (c: Cust) => (c.exits ?? []).filter(x => !x.date || upTo(x.date));
+  const expelled = cs.filter(c => exitsOf(c).some(x => isExpel(x.kind) && x.date)).length;
+  const left = cs.filter(c => !exitsOf(c).some(x => isExpel(x.kind)) && exitsOf(c).some(x => x.date && !isRefundBeforeEntry(x.kind))).length;
+  const r = (a: number, b: number) => (b ? a / b : null);
+  return { season, asOf, from, inquiry, visit: cs.filter(c => vis.has(c.id)).length, registered, cancelled, admitted, left, expelled,
+    enrolled: registered - cancelled - left - expelled, regRate: r(registered, inquiry), cancelRate: r(cancelled, registered), leaveRate: r(left, admitted) };
+}
+/** 올해(asOf)와 지난 모집 연도들의 1년 전 같은 날 */
+export function recruitStatsCompare(list: { season: number; ctx: Ctx }[], asOf: string): RecruitStats[] {
+  return list.map((x, i) => { let d = asOf; for (let k = 0; k < i; k++) d = lastYearDay(d); return recruitStats(x.ctx, x.season, d); });
+}

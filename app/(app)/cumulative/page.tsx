@@ -1,6 +1,8 @@
 import { pageUser } from '../../../lib/server/page';
 import { loadScope } from '../../../lib/server/programs';
-import { multiCumulativeCompare } from '../../../lib/engine/seasons';
+import { multiCumulativeCompare, recruitStatsCompare, seasonCtx } from '../../../lib/engine/seasons';
+import { scopeCtx } from '../../../lib/engine/programs';
+import { RecruitStatsCard } from '../../../components/RecruitStats';
 import { YearCumulativeCard } from '../../../components/YearCompare';
 import { todayKST } from '../../../lib/engine/dates';
 import { programCumulative } from '../../../lib/engine/programs';
@@ -22,13 +24,19 @@ function Breakdown({ title, rows }: { title: string; rows: B }) {
 }
 export default async function Cumulative() {
   const u = await pageUser();
-  const { ctx, full, program, programs, prev, season, compare, years } = await loadScope(u.teamId);
+  const { ctx, full, program, programs, prev, season, compare, years, all, names, seasons } = await loadScope(u.teamId);
+  // 올해 + 자료가 있는 지난 모집 연도(최대 2개)의 같은 날
+  const narrow = (s: number) => { const f = seasonCtx(all, s); return program ? scopeCtx(f, program.id, names) : f; };
+  const statYears = [season, season - 1, season - 2].filter((s, i) => i === 0 || seasons.includes(s)).map(s => ({ season: s, ctx: s === season ? ctx : narrow(s) }));
+  const today = todayKST();
+  const stats = recruitStatsCompare(statYears, today > `${season - 1}-10-31` ? `${season - 1}-10-31` : today).reverse();
   const c = cumulative(ctx);
   const moved = ctx.customers.filter(x => x.movedTo).length, came = ctx.customers.filter(x => x.movedFrom).length;
   return (
     <>
       <h1>{season} 모집 · {program ? `${program.name} 누적 현황` : '전체 누적 현황'}</h1>
       <p className="sub">{program ? `${program.name} 시트로 올린 상담 기록 기준` : '모든 모집반을 합친 기록 기준(같은 고객은 한 번만)'} · {c.range.from ?? '불명'} ~ {c.range.to ?? '불명'} · 날짜 불명 기록 {c.range.undated}건 · 주차별 수치와 섞지 않음</p>
+      <RecruitStatsCard list={stats} scopeName={program?.name ?? '전체'} />
       <div className="grid g5">
         <Kpi label="누적 문의 고객" value={c.customers} />
         <Kpi label="누적 상담 기록" value={c.activities} />

@@ -47,6 +47,8 @@ export interface NormRecord {
   rowIndex: number; course: string; registerType: string; recontactKind: string;
   /** 등록번호(등록한 반 코드) — 저장하지 않고 반 정하기에만 사용 */
   registerNo: string;
+  /** 입소일, 퇴소(1~3차: 날짜·구분) — 마감보고 파일 */
+  admitDate: string | null; exits: { date: string | null; kind: string }[];
   identKeys: string[];           // HMAC(연락처/고객번호)
   track: string; gender: string; schoolType: string; grade: string; channel: string;
   firstCounselor: string; assignee: string;
@@ -127,7 +129,11 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   // 방문 상담: 방문일 + 방문 상담자 + 방문 상담 내용
   const vd = get('visit_date') ? parseDate(get('visit_date'), opts.ref) : null;
   if (get('visit_date') && !vd) warnings.push(`방문일 "${get('visit_date')}" 을(를) 날짜로 읽지 못함`);
-  if (vd) addAct({ date: vd.date, dateInferred: vd.inferred, future: vd.future, staff: get('visit_counselor'), type: 'visited', source: 'status', text: '방문 상담' });
+  // 방문일만 있고 방문 상담자·방문 상담 내용이 모두 비어 있으면 설명회 등 참석으로 보고 방문 상담으로 세지 않는다(마감보고 기준)
+  const visitCols = mapping.includes('visit_counselor') || mapping.includes('visit_summary');
+  const visitCounted = !!vd && (!visitCols || !!get('visit_counselor').trim() || !!get('visit_summary').trim());
+  if (vd && visitCounted) addAct({ date: vd.date, dateInferred: vd.inferred, future: vd.future, staff: get('visit_counselor'), type: 'visited', source: 'status', text: '방문 상담' });
+  else if (vd) addAct({ date: vd.date, dateInferred: vd.inferred, future: vd.future, staff: '', type: 'other', source: 'status', text: '방문일만 기록(설명회 등 — 방문 상담 집계 제외)' });
   const vs = get('visit_summary');
   if (vs) for (const e of splitEntries(vs, opts.ref)) {
     const text = mask(e.text);
@@ -155,7 +161,15 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   const regType = get('register_type').replace(/^[·\-]$/, '');
   if (rgd || regType) addAct({ date: rgd?.date ?? null, dateInferred: !!rgd?.inferred, future: !!rgd?.future, staff: '', type: 'registered', source: 'status', text: regType ? `등록(${regType})` : '등록' });
   if (regType && !rgd) warnings.push('등록 구분은 있는데 최신 등록일이 없음(등록 날짜 불명)');
-  const cnd = get('cancel_date') ? parseDate(get('cancel_date'), opts.ref) : null;
+  // 최초 취소 시점 칸은 날짜가 아닌 숫자(일수 등)가 들어 있기도 하다 → 날짜로 읽히는 것만 취소 날짜로
+  const cnd = /^\d{1,3}(\.0+)?$|^-$/.test(get('cancel_date').trim()) ? null : get('cancel_date') ? parseDate(get('cancel_date'), opts.ref) : null;
+  // 1~3차 퇴소 구분: 등원 전 환불 = 취소, 그 밖(퇴소·제적)은 기록으로 남김
+  for (const i of [1, 2, 3] as const) {
+    const kind = get(`exit${i}_kind` as FieldKey).trim(); if (!kind || kind === '-') continue;
+    const ed = get(`exit${i}_date` as FieldKey) ? parseDate(get(`exit${i}_date` as FieldKey), opts.ref) : null;
+    const refund = /환불/.test(kind);
+    addAct({ date: ed?.date ?? null, dateInferred: !!ed?.inferred, future: !!ed?.future, staff: '', type: refund ? 'refunded' : 'other', source: 'status', text: refund ? `취소(${kind})` : `${i}차 ${kind}` });
+  }
   if (cnd) addAct({ date: cnd.date, dateInferred: cnd.inferred, future: cnd.future, staff: '', type: 'refunded', source: 'status', text: '취소·환불' });
 
   const fiRaw = get('first_inquiry_date');
@@ -195,7 +209,8 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
   }
 
   // 상태 칸이 없는 마스터 시트 형식: 취소 시점 > 등록(등록 구분·등록일) > 방문일 순으로 현재 상태를 만든다
-  const statusRaw = get('status') || (mapping.includes('status') ? '' : cnd ? '취소' : (regType || rgd) ? (regType ? `등록(${regType})` : '등록') : vd ? '방문' : '');
+  const exitRefund = ([1, 2, 3] as const).some(i => /환불/.test(get(`exit${i}_kind` as FieldKey)));
+  const statusRaw = get('status') || (mapping.includes('status') ? '' : cnd || exitRefund ? '취소' : (regType || rgd) ? (regType ? `등록(${regType})` : '등록') : visitCounted ? '방문' : '');
   const st = statusType(statusRaw);
   const sd0 = get('status_date') ? parseDate(get('status_date'), opts.ref) : null;
   // 상태 일자 칸이 없으면 등록은 최신 등록일, 취소·환불은 최초 취소 시점, 방문은 방문일을 상태 일자로 사용
@@ -222,6 +237,9 @@ export function normalizeRow(row: string[], mapping: FieldKey[], rowIndex: numbe
 
   return {
     rowIndex, identKeys, registerType: regType, registerNo: get('register_no').trim(),
+    admitDate: get('admit_date') ? parseDate(get('admit_date'), opts.ref)?.date ?? null : null,
+    exits: ([1, 2, 3] as const).map(i => ({ date: get(`exit${i}_date` as FieldKey) ? parseDate(get(`exit${i}_date` as FieldKey), opts.ref)?.date ?? null : null, kind: get(`exit${i}_kind` as FieldKey).trim() }))
+      .filter(x => x.date || (x.kind && x.kind !== '-' && x.kind !== '·')),
     track: get('track'), course: get('course'), recontactKind: get('recontact_round'), gender: get('gender'), schoolType: get('school_type'), grade: get('grade'),
     channel: get('channel').replace(/^[·\-]$/, ''),
     firstCounselor: get('first_counselor'), assignee: get('assignee'),

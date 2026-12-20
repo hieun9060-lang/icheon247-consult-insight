@@ -170,13 +170,14 @@ describe('업로드용 양식(마스터 시트 순서)', () => {
     const set = (h: string, v: string) => { row[hdr.indexOf(h)] = v; };
     set('상담번호', 'M-1'); set('이름', '가나다'); set('학생번호', '010-0000-7777'); set('등록\n구분', '등록'); set('최신 등록일', '2026-12-01');
     set('재컨택일', '2026-11-20'); set('재컨택 구분', '2차'); set('주소', '경기도 어딘가 1-2'); set('결핵\n검사', 'O'); set('메디컬룸\nO / X', 'O'); set('국', '3');
-    set('1차 구분', '자퇴'); set('현금영수증', '010-0000-9999');
+    set('1차 사유', '자퇴'); set('현금영수증', '010-0000-9999');
     const t = await parseInput({ text: [hdr.map(q).join('\t'), row.map(q).join('\t')].join('\n') });
     expect(t.header).toHaveLength(hdr.length);
     const m = autoMap(t.rows, t.header);
     expect(m.method).toBe('master');
     const at = (h: string) => m.mapping[hdr.indexOf(h)];
-    for (const h of ['주소', '결핵\n검사', '메디컬룸\nO / X', '국', '1차 구분', '1차 사유', '현금영수증', '지난 등록일', '제출한 성적표', '입소 전형']) expect(at(h)).toBe('ignore');
+    for (const h of ['주소', '결핵\n검사', '메디컬룸\nO / X', '국', '1차 사유', '현금영수증', '지난 등록일', '제출한 성적표', '입소 전형']) expect(at(h)).toBe('ignore');
+    expect(at('1차 구분')).toBe('exit1_kind'); expect(at('입소일')).toBe('admit_date');
     expect(at('등록번호')).toBe('register_no');
     expect(at('재컨택일')).toBe('recontact_on'); expect(at('재컨택 구분')).toBe('recontact_round');
     const r = normalizeRow(t.rows[0], m.mapping, 0, { secret: 's', ref: '2026-12-07' })!;

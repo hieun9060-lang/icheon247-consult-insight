@@ -8,7 +8,8 @@ export type FieldKey =
   | 'first_counselor' | 'inquiry_summary' | 'consumer_question' | 'counselor_guidance'
   | 'assignee' | 'status_date' | 'status' | 'recontact_1' | 'recontact_2' | 'recontact_3' | 'recontact_date' | 'history' | 'latest_note'
   | 'visit_date' | 'visit_counselor' | 'visit_summary' | 'recontact_on' | 'recontact_round' | 'recontact_out' | 'recontact_in'
-  | 'register_date' | 'cancel_date' | 'course' | 'register_type' | 'register_no';
+  | 'register_date' | 'cancel_date' | 'course' | 'register_type' | 'register_no'
+  | 'admit_date' | 'exit1_date' | 'exit1_kind' | 'exit2_date' | 'exit2_kind' | 'exit3_date' | 'exit3_kind';
 
 export interface FieldDef { key: FieldKey; label: string; pii: boolean; hint: string }
 
@@ -48,6 +49,13 @@ export const FIELDS: FieldDef[] = [
   { key: 'recontact_out', label: '재컨택 발신(반영)', pii: false, hint: '우리가 건 재컨택 — 재컨택으로 집계' },
   { key: 'recontact_in', label: '재컨택 수신(재상담, 미반영)', pii: false, hint: '고객이 다시 건 상담 — 재컨택으로 세지 않음' },
   { key: 'register_type', label: '등록 구분', pii: false, hint: '등록한 방식: 전화/방문/온라인 — 값이 있으면 등록' },
+  { key: 'admit_date', label: '입소일', pii: false, hint: '입소 인원·재원생 집계' },
+  { key: 'exit1_date', label: '1차 퇴소일', pii: false, hint: '퇴소·제적 집계' },
+  { key: 'exit1_kind', label: '1차 구분(퇴소·제적 등)', pii: false, hint: '제적이면 제적, 그 밖의 퇴소는 퇴소로 셈(등원전환불은 취소)' },
+  { key: 'exit2_date', label: '2차 퇴소일', pii: false, hint: '' },
+  { key: 'exit2_kind', label: '2차 구분', pii: false, hint: '' },
+  { key: 'exit3_date', label: '3차 퇴소일', pii: false, hint: '' },
+  { key: 'exit3_kind', label: '3차 구분', pii: false, hint: '' },
   { key: 'register_no', label: '등록번호(등록 반)', pii: false, hint: '설정 > 모집반의 등록번호와 같으면 그 반 등록생(개강일 자동 나누기에서 날짜보다 우선)' },
   { key: 'register_date', label: '최신 등록일', pii: false, hint: '등록한 날' },
   { key: 'cancel_date', label: '최초 취소 시점', pii: false, hint: '취소·환불한 날' },

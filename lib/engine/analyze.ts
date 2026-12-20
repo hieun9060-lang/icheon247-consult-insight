@@ -12,6 +12,8 @@ export interface Cust {
   programId?: number | null; firstProgramId?: number | null; movedTo?: string; movedFrom?: string;
   /** 모집 연도(2028 = 2026.11~2027.10) */
   season?: number;
+  /** 입소일 · 퇴소(1~3차 날짜·구분) */
+  admitDate?: string | null; exits?: { date: string | null; kind: string }[];
 }
 export interface Act { customerId: number; date: string | null; type: ActType; staff: string; source: string; text: string; segments: Segment[]; programId?: number | null }
 export interface Move { customerId: number; from: number | null; to: number; date: string | null }
