@@ -125,13 +125,18 @@ export async function importRows(teamId: number, userId: number, rows: string[][
         await d.run('UPDATE customers SET program_id = ?, first_program_id = COALESCE(first_program_id, ?) WHERE id = ?', programId, programId, cid);
       }
       // 원본에서 다시 찾을 수 있도록 '업로드 번호 + 데이터 행 번호'만 남긴다(개인정보 아님)
-      await d.run('UPDATE customers SET last_upload_id = ?, last_row = ? WHERE id = ?', uploadId, r.rowIndex + 1, cid);
-      // 재컨택 예정일: 파일에 값이 있으면 최신 파일 기준으로 갱신(칸을 비우면 예정 해제)
-      if (mapping.includes('recontact_1') || mapping.includes('recontact_2') || mapping.includes('recontact_3'))
-        await d.run('UPDATE customers SET recontact1 = COALESCE(?, recontact1), recontact2 = COALESCE(?, recontact2), recontact3 = COALESCE(?, recontact3) WHERE id = ?', r.recontactRounds[0], r.recontactRounds[1], r.recontactRounds[2], cid);
-      if (mapping.includes('register_type')) await d.run("UPDATE customers SET reg_type = COALESCE(NULLIF(?, ''), reg_type) WHERE id = ?", r.registerType, cid);
-      if (mapping.includes('recontact_round')) await d.run("UPDATE customers SET recontact_kind = COALESCE(NULLIF(?, ''), recontact_kind) WHERE id = ?", r.recontactKind, cid);
-      if (mapping.includes('recontact_date')) await d.run('UPDATE customers SET next_contact_date = CASE WHEN dnc = 1 THEN NULL ELSE ? END WHERE id = ?', r.recontactDate, cid);
+      // 한 번의 UPDATE 로(원격 DB 왕복 줄이기)
+      {
+        const sets = ['last_upload_id = ?', 'last_row = ?']; const ps: Param[] = [uploadId, r.rowIndex + 1];
+        // 재컨택 예정일: 파일에 값이 있으면 최신 파일 기준으로 갱신(칸을 비우면 예정 해제)
+        if (mapping.includes('recontact_1') || mapping.includes('recontact_2') || mapping.includes('recontact_3')) {
+          sets.push('recontact1 = COALESCE(?, recontact1)', 'recontact2 = COALESCE(?, recontact2)', 'recontact3 = COALESCE(?, recontact3)'); ps.push(r.recontactRounds[0], r.recontactRounds[1], r.recontactRounds[2]);
+        }
+        if (mapping.includes('register_type')) { sets.push("reg_type = COALESCE(NULLIF(?, ''), reg_type)"); ps.push(r.registerType); }
+        if (mapping.includes('recontact_round')) { sets.push("recontact_kind = COALESCE(NULLIF(?, ''), recontact_kind)"); ps.push(r.recontactKind); }
+        if (mapping.includes('recontact_date')) { sets.push('next_contact_date = CASE WHEN dnc = 1 THEN NULL ELSE ? END'); ps.push(r.recontactDate); }
+        await d.run(`UPDATE customers SET ${sets.join(', ')} WHERE id = ?`, ...ps, cid);
+      }
       for (const k of r.identKeys) if (!ident.has(k)) { ident.set(k, cid); pendingIdents.push([teamId, k, cid]); }
       seenThisUpload.add(cid); touched.add(cid);
 
@@ -167,7 +172,7 @@ export async function importRows(teamId: number, userId: number, rows: string[][
         rep.activitiesAdopted = (rep.activitiesAdopted ?? 0) + r;
       }
     }
-    for (const cid of touched) await refreshDates(d, teamId, cid);
+    await refreshDatesMany(d, teamId, [...touched]);
     // 상담일 대부분이 고른 모집 연도 밖이면 알림(예: 전년도 파일을 올해로 올린 경우)
     const totalHits = [...seasonHits.values()].reduce((a, b) => a + b, 0), inSeason = seasonHits.get(season) ?? 0;
     if (!seasonAuto && totalHits >= 5 && inSeason / totalHits < 0.5) {
@@ -255,6 +260,14 @@ export async function clearDnc(teamId: number, cid: number, userId: number, reas
   });
 }
 
+/** 여러 고객의 최근 활동일·(비어 있으면) 최초 문의일을 한 번에(400명씩) */
+async function refreshDatesMany(d: Db, teamId: number, ids: number[]) {
+  for (let i = 0; i < ids.length; i += 400) {
+    const b = ids.slice(i, i + 400), q = b.map(() => '?').join(',');
+    await d.run(`UPDATE customers SET last_activity_date = (SELECT MAX(a.date) FROM activities a WHERE a.team_id = customers.team_id AND a.customer_id = customers.id AND a.date IS NOT NULL) WHERE team_id = ? AND id IN (${q})`, teamId, ...b);
+    await d.run(`UPDATE customers SET first_inquiry_estimated = 1, first_inquiry_date = (SELECT MIN(a.date) FROM activities a WHERE a.team_id = customers.team_id AND a.customer_id = customers.id AND a.date IS NOT NULL) WHERE team_id = ? AND first_inquiry_date IS NULL AND id IN (${q})`, teamId, ...b);
+  }
+}
 async function refreshDates(d: Db, teamId: number, cid: number) {
   const r = (await d.get<{ mn: string | null; mx: string | null }>('SELECT MIN(date) AS mn, MAX(date) AS mx FROM activities WHERE team_id = ? AND customer_id = ? AND date IS NOT NULL', teamId, cid))!;
   await d.run('UPDATE customers SET last_activity_date = ? WHERE id = ?', r.mx ?? null, cid);

@@ -218,14 +218,24 @@ export type MasterSheet = { sheet: string; header: string[]; rows: string[][] };
 
 const ymd = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 
+/** 시트 이름만(빠르게) */
+export async function sheetNames(filename: string, buf: ArrayBuffer): Promise<string[]> {
+  const mod = await import('xlsx');
+  const X = ((mod as unknown as { default?: typeof mod }).default ?? mod) as typeof mod;
+  return X.read(new Uint8Array(buf), { type: 'array', bookSheets: true }).SheetNames;
+}
+
 /** 통합 문서의 모든 시트를 문자열 표로 읽는다. xlsb·xls 는 SheetJS, xlsx 는 ExcelJS */
-export async function readSheets(filename: string, buf: ArrayBuffer, maxRows = 20000): Promise<SheetRows[]> {
+export async function readSheets(filename: string, buf: ArrayBuffer, maxRows = 20000, only?: (sheet: string) => boolean): Promise<SheetRows[]> {
   const name = filename.toLowerCase();
   if (name.endsWith('.xlsb') || name.endsWith('.xls')) {
     const mod = await import('xlsx');
     const X = ((mod as unknown as { default?: typeof mod }).default ?? mod) as typeof mod;
-    const wb = X.read(new Uint8Array(buf), { type: 'array', cellNF: true, cellText: false, cellFormula: false, cellHTML: false });
-    return wb.SheetNames.map(sn => {
+    const data = new Uint8Array(buf);
+    const names = only ? X.read(data, { type: 'array', bookSheets: true }).SheetNames.filter(only) : undefined;
+    if (names && !names.length) return [];
+    const wb = X.read(data, { type: 'array', cellNF: true, cellText: false, cellFormula: false, cellHTML: false, ...(names ? { sheets: names } : {}) });
+    return wb.SheetNames.filter(sn => !names || names.includes(sn)).map(sn => {
       const ws = wb.Sheets[sn];
       if (!ws || !ws['!ref']) return { name: sn, rows: [] };
       const R = X.utils.decode_range(ws['!ref']);
@@ -248,7 +258,7 @@ export async function readSheets(filename: string, buf: ArrayBuffer, maxRows = 2
   if (name.endsWith('.xlsx')) {
     const wb = new ExcelJS.Workbook();
     try { await wb.xlsx.load(buf); } catch { await wb.xlsx.load(await stripComments(buf)); }
-    return wb.worksheets.map(ws => {
+    return wb.worksheets.filter(ws => !only || only(ws.name)).map(ws => {
       const rows: string[][] = [];
       ws.eachRow({ includeEmpty: true }, (row, n) => {
         if (n > maxRows) return;

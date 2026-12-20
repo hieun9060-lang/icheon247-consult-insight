@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireUser, HttpError } from '../../../lib/server/auth';
-import { parseInput, readSheets, findMasterSheets, programForSheet } from '../../../lib/engine/parse';
+import { parseInput, readSheets, findMasterSheets, programForSheet, sheetNames } from '../../../lib/engine/parse';
 import { autoMap, previewRows } from '../../../lib/engine/mapping';
 import { FIELDS, FieldKey } from '../../../lib/engine/fields';
 import { importRows, normalizeAll } from '../../../lib/server/store';
@@ -21,14 +21,17 @@ type Auto = { programFor?: (r: NormRecord, s: number) => number | null; seasonFo
 
 /** 마감보고 파일: 상담 시트(프리조기·재수조기·재수정규 …)를 찾아 시트마다 그 반으로 저장. 다른 시트(요약·총명단·윈터스쿨 등)는 읽지 않음 */
 async function closingReport(u: { id: number; teamId: number }, mode: string, ref: string, season: number, file: FormDataEntryValue | null, given: FormDataEntryValue | null,
-  progs: { id: number; name: string }[], auto: Auto) {
+  progs: { id: number; name: string }[], auto: Auto, onlySheet: string | null = null) {
   if (!(file instanceof File) || !file.size) throw new HttpError(400, '마감보고 엑셀 파일을 선택하세요(xlsb·xlsx)');
   if (file.size > MAX_BYTES) throw new HttpError(413, '4MB 이하 파일만 올릴 수 있습니다');
   if (!/\.(xlsb|xlsx|xls)$/i.test(file.name)) throw new HttpError(400, '마감보고 파일은 엑셀(xlsb·xlsx) 그대로 올려 주세요');
-  const masters = findMasterSheets(await readSheets(file.name, await file.arrayBuffer()));
+  // 모집반 이름과 맞는 시트만 읽는다(요약·총명단·윈터·썸머 시트는 열지 않음 — 빠르게)
+  const want = (n: string) => !!programForSheet(n, progs) && (!onlySheet || n === onlySheet);
+  const buf = await file.arrayBuffer();
+  const masters = findMasterSheets(await readSheets(file.name, buf, 20000, want));
   const used = masters.map(m => ({ ...m, program: programForSheet(m.sheet, progs) })).filter(m => m.program && m.rows.length);
-  const skipped = masters.filter(m => !used.some(x => x.sheet === m.sheet)).map(m => m.sheet);
-  if (!used.length) throw new HttpError(400, `모집반 이름과 맞는 상담 시트를 찾지 못했습니다(찾은 시트: ${masters.map(m => m.sheet).join(', ') || '없음'}). 설정 > 모집반 이름을 확인하세요`);
+  const skipped = onlySheet ? [] : (await sheetNames(file.name, buf)).filter(n => !used.some(x => x.sheet === n));
+  if (!used.length) throw new HttpError(400, `모집반 이름과 맞는 상담 시트를 찾지 못했습니다(파일의 시트: ${(await sheetNames(file.name, buf)).join(', ')}). 설정 > 모집반 이름을 확인하세요`);
   // 반 순서대로(같은 학생이 두 시트에 있으면 뒤 반이 최종)
   used.sort((a, b) => progs.findIndex(p => p.id === a.program!.id) - progs.findIndex(p => p.id === b.program!.id));
   const first = used[0];
@@ -113,7 +116,7 @@ export async function POST(req: Request) {
     }
     const file = fd.get('file');
     const text = fd.get('text');
-    if (programId === -3) return await closingReport(u, mode, ref, season, file, fd.get('mapping'), progs, auto);
+    if (programId === -3) return await closingReport(u, mode, ref, season, file, fd.get('mapping'), progs, auto, fd.get('sheet') ? String(fd.get('sheet')) : null);
     let table;
     if (file instanceof File && file.size) {
       if (file.size > MAX_BYTES) throw new HttpError(413, '4MB 이하 파일만 올릴 수 있습니다(나눠서 올려 주세요)');

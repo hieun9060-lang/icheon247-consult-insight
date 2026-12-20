@@ -32,17 +32,17 @@ describe('업로드: 마감보고 파일 그대로', () => {
     await resetDbForTests();
     T = await createTeam('마감보고'); U = await createUser(T, 'closing@test.local', '관리자', 'admin', 'Passw0rd!!');
   });
-  const call = async (mode: string) => {
+  const call = async (mode: string, sheet?: string) => {
     const { POST } = await import('../app/api/upload/route');
     const fd = new FormData();
-    fd.set('mode', mode); fd.set('ref', '2026-12-17'); fd.set('program', '-3'); fd.set('season', '2028'); fd.set('file', await fakeFile());
+    fd.set('mode', mode); fd.set('ref', '2026-12-17'); fd.set('program', '-3'); fd.set('season', '2028'); fd.set('file', await fakeFile()); if (sheet) fd.set('sheet', sheet);
     return (await POST(new Request('http://x/api/upload', { method: 'POST', body: fd }))).json();
   };
   it('미리보기: 상담 시트 3개만 읽고 나머지 시트는 건너뜀', async () => {
     const j = await call('preview');
     expect(j.ok).toBe(true);
     expect(j.sheets).toEqual([{ sheet: '프리조기', program: '프리조기선발반', rows: 2 }, { sheet: '재수조기', program: '조기선발반', rows: 1 }, { sheet: '재수정규', program: '재수정규반', rows: 1 }]);
-    expect(j.skippedSheets).toEqual(['윈터스쿨']);
+    expect(j.skippedSheets).toEqual(['고등반', '윈터스쿨']);
   });
   it('저장: 시트마다 그 반으로, 상담번호가 같아도 다른 고객', async () => {
     const j = await call('commit');
@@ -53,6 +53,8 @@ describe('업로드: 마감보고 파일 그대로', () => {
     const name = (id: number | null) => P.find(p => p.id === id)?.name;
     expect(ctx.customers.map(c => name(c.programId ?? null)).sort()).toEqual(['재수정규반', '조기선발반', '프리조기선발반', '프리조기선발반']);
     expect(ctx.customers.filter(c => c.season === 2028)).toHaveLength(4);
+    // 시트 하나씩 다시 올려도(화면은 시트마다 따로 저장) 늘지 않음
+    for (const sh of ['프리조기', '재수조기', '재수정규']) { const x = await call('commit', sh); expect(x.ok).toBe(true); expect(x.report.customersNew).toBe(0); }
     // 다시 올려도 늘지 않음
     const k = await call('commit');
     expect(k.report.customersNew).toBe(0);

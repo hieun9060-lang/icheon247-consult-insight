@@ -2,6 +2,19 @@
 import { useState } from 'react';
 import { FIELDS, FieldKey, PII_FIELDS } from '../lib/engine/fields';
 
+function mergeReports(reps: Report[], sheets: Sheets, skipped?: string[]): Report {
+  const num = (k: string) => reps.reduce((a, r) => a + Number((r as unknown as Record<string, number>)[k] ?? 0), 0);
+  const base = reps[0] as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(base)) if (typeof v === 'number' && k !== 'uploadId') out[k] = num(k);
+  const tag = (i: number) => `[${sheets[i]?.sheet}] `;
+  out.warnings = reps.flatMap((r, i) => ((r as unknown as { warnings?: { msg: string }[] }).warnings ?? []).map(w => ({ ...w, msg: tag(i) + w.msg })));
+  const vs = reps.map(r => (r as unknown as { verification: { ok: boolean; checks: { name: string }[] } }).verification);
+  out.verification = { ok: vs.every(v => v.ok), checks: vs.flatMap((v, i) => v.checks.map(c => ({ ...c, name: tag(i) + c.name }))) };
+  out.sheets = sheets; out.skippedSheets = skipped;
+  out.programName = String(base.programName ?? '').replace(/\(.*\)$/, `(${sheets.map(x => x.program).join('·')})`);
+  return out as unknown as Report;
+}
 type Sheets = { sheet: string; program: string; rows: number }[];
 type Preview = { sheets?: Sheets; skippedSheets?: string[]; rows: number; width: number; method: string; mapping: FieldKey[]; preview: string[][]; header: string[] | null; skipped: number; warnings: Record<string, number>; source: string;
   sample: { firstInquiryDate: string | null; estimated: boolean; status: string; activities: { date: string | null; type: string; staff: string; segments: { text: string; role: string }[] }[] } | null; dates: { future: number; undated: number } };
@@ -23,20 +36,40 @@ export function UploadWizard({ today, programs, defaultProgram, seasons, default
   const [rep, setRep] = useState<Report | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState('');
 
-  const send = async (mode: 'preview' | 'commit', m?: FieldKey[]) => {
-    setBusy(true); setErr('');
+  const post = async (mode: 'preview' | 'commit', m?: FieldKey[], sheet?: string) => {
     const fd = new FormData();
     fd.set('mode', mode); fd.set('ref', ref); fd.set('program', String(prog)); fd.set('season', String(season));
     if (file) fd.set('file', file); else fd.set('text', text);
     if (m) fd.set('mapping', JSON.stringify(m));
+    if (sheet) fd.set('sheet', sheet);
+    const r = await fetch('/api/upload', { method: 'POST', body: fd });
+    const body = await r.text();
+    let j: { ok?: boolean; error?: string; report?: Report } & Record<string, unknown>;
+    try { j = JSON.parse(body); } catch {
+      throw new Error(r.status === 504 || /timeout|time.?out/i.test(body) ? '서버 처리 시간이 초과되었습니다. 잠시 뒤 다시 올려 주세요(이미 저장된 시트는 다시 올려도 두 번 쌓이지 않습니다).'
+        : r.status === 413 ? '파일이 너무 큽니다(4MB 이하).' : `서버 오류(${r.status})가 났습니다. 잠시 뒤 다시 올려 주세요.`);
+    }
+    if (!j.ok) throw new Error(j.error);
+    return j;
+  };
+  const send = async (mode: 'preview' | 'commit', m?: FieldKey[]) => {
+    setBusy(true); setErr(''); setProgress('');
     try {
-      const r = await fetch('/api/upload', { method: 'POST', body: fd });
-      const j = await r.json();
-      if (!j.ok) throw new Error(j.error);
-      if (mode === 'preview') { setPv(j); setMapping(j.mapping); setRep(null); } else { setRep(j.report); setPv(null); setFile(null); setText(''); }
+      if (mode === 'preview') { const j = await post('preview', m); setPv(j as unknown as Preview); setMapping((j as unknown as Preview).mapping); setRep(null); }
+      else if (prog === -3 && pv?.sheets?.length) {
+        // 마감보고 파일: 시트마다 따로 저장(한 번에 오래 걸리지 않게)
+        const reps: Report[] = [];
+        for (const [i, sh] of pv.sheets.entries()) {
+          setProgress(`${sh.sheet} 저장 중… (${i + 1}/${pv.sheets.length})`);
+          try { reps.push((await post('commit', m, sh.sheet)).report!); }
+          catch (e) { throw new Error(`${reps.length ? `${reps.map((_, k) => pv.sheets![k].sheet).join(', ')} 시트는 저장했습니다. ` : ''}${sh.sheet} 시트에서 멈췄습니다: ${e instanceof Error ? e.message : '오류'}`); }
+        }
+        setRep(mergeReports(reps, pv.sheets, pv.skippedSheets)); setPv(null); setFile(null); setText('');
+      } else { const j = await post('commit', m); setRep(j.report!); setPv(null); setFile(null); setText(''); }
     } catch (e) { setErr(e instanceof Error ? e.message : '오류'); }
-    setBusy(false);
+    setBusy(false); setProgress('');
   };
 
   return (
@@ -92,7 +125,7 @@ export function UploadWizard({ today, programs, defaultProgram, seasons, default
               </ul></div>
           </div>
           <div className="row"><button className="btn" disabled={busy} onClick={() => send('preview', mapping)}>매핑 바꾼 대로 다시 미리보기</button>
-            <button className="btn primary" disabled={busy} onClick={() => send('commit', mapping)}>{busy ? '저장 중…' : '3. 저장(누적 반영)'}</button></div>
+            <button className="btn primary" disabled={busy} onClick={() => send('commit', mapping)}>{busy ? (progress || '저장 중…') : '3. 저장(누적 반영)'}</button></div>
         </div>
       )}
       {rep && (
