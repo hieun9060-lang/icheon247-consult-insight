@@ -119,6 +119,7 @@ export function recruitStats(ctx: Ctx, season: number, asOf: string): RecruitSta
     enrolled: registered - cancelled - left - expelled, regRate: r(registered, inquiry), cancelRate: r(cancelled, registered), leaveRate: r(left, admitted) };
 }
 /** 올해(asOf)와 지난 모집 연도들의 1년 전 같은 날 */
-export function recruitStatsCompare(list: { season: number; ctx: Ctx }[], asOf: string): RecruitStats[] {
-  return list.map((x, i) => { let d = asOf; for (let k = 0; k < i; k++) d = lastYearDay(d); return recruitStats(x.ctx, x.season, d); });
+export function recruitStatsCompare(list: { season: number; ctx: Ctx }[], asOf: string, prevAsOf?: string | null): RecruitStats[] {
+  // 지난 연도 기준일: 직접 고른 날(작년), 없으면 1년 전 같은 날. 2년 전은 그 날에서 다시 1년 전
+  return list.map((x, i) => { let d = i >= 1 && prevAsOf ? prevAsOf : asOf; for (let k = prevAsOf ? 1 : 0; k < i; k++) d = lastYearDay(d); return recruitStats(x.ctx, x.season, d); });
 }
