@@ -301,3 +301,9 @@ export function programForSheet<T extends { name: string }>(sheet: string, progr
   if (!k) return null;
   return programs.find(p => programKey(p.name) === k) ?? null;
 }
+
+/** 구글 시트 등에서 내려받은 HTML 표를 문자열 표로(셀 순서 그대로, 빈 칸은 '') */
+export function htmlTableGrid(html: string): string[][] {
+  const un = (t: string) => t.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim();
+  return [...html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map(m => [...m[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c => un(c[1])));
+}

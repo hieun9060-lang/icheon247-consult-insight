@@ -1,7 +1,8 @@
 import { pageUser } from '../../../lib/server/page';
 import { loadScope } from '../../../lib/server/programs';
-import { multiCumulativeCompare, recruitStatsCompare, seasonCtx } from '../../../lib/engine/seasons';
-import { scopeCtx } from '../../../lib/engine/programs';
+import { multiCumulativeCompare } from '../../../lib/engine/seasons';
+import { recruitFromDays, lastRecruitDay } from '../../../lib/engine/stats';
+import { loadRecruitDays } from '../../../lib/server/stats';
 import { RecruitStatsCard } from '../../../components/RecruitStats';
 import { YearCumulativeCard } from '../../../components/YearCompare';
 import { todayKST } from '../../../lib/engine/dates';
@@ -25,26 +26,28 @@ function Breakdown({ title, rows }: { title: string; rows: B }) {
 export default async function Cumulative({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const sp = await searchParams;
   const u = await pageUser();
-  const { ctx, full, program, programs, prev, season, compare, years, all, names, seasons } = await loadScope(u.teamId);
-  // 올해 + 자료가 있는 지난 모집 연도(최대 2개)의 같은 날
-  const narrow = (s: number) => { const f = seasonCtx(all, s); return program ? scopeCtx(f, program.id, names) : f; };
-  const statYears = [season, season - 1, season - 2].filter((s, i) => i === 0 || seasons.includes(s)).map(s => ({ season: s, ctx: s === season ? ctx : narrow(s) }));
-  // 기준일: 고른 날짜, 없으면 올해 모집 자료의 마지막 날짜(오늘 이전) — 마감보고처럼 '자료가 있는 마지막 날'
+  const { ctx, full, program, programs, prev, season, compare, years } = await loadScope(u.teamId);
+  // 모집 누적 통계: 누적통계현황(인원현황) 숫자 그대로. 기준일 = 고른 날, 없으면 숫자가 있는 마지막 날
+  const days = await loadRecruitDays(u.teamId);
   const today = todayKST(), end = `${season - 1}-10-31`;
-  const lastData = full.activities.reduce((m, a) => (a.date && a.date <= today && a.date > m ? a.date : m), '');
-  const asOf = /^\d{4}-\d{2}-\d{2}$/.test(sp.asof ?? '') ? sp.asof! : [lastData || today, end].sort()[0];
-  const prevAsOf = /^\d{4}-\d{2}-\d{2}$/.test(sp.prev ?? '') ? sp.prev! : null;
-  const stats = recruitStatsCompare(statYears, asOf, prevAsOf).reverse();
+  const lastData = lastRecruitDay(days, season, today < end ? today : end);
+  const asOf = /^\d{4}-\d{2}-\d{2}$/.test(sp.asof ?? '') ? sp.asof! : lastData || (today < end ? today : end);
+  const prevAsOf = /^\d{4}-\d{2}-\d{2}$/.test(sp.prev ?? '') ? sp.prev! : `${+asOf.slice(0, 4) - 1}-${asOf.slice(5) === '02-29' ? '02-28' : asOf.slice(5)}`;
+  const haveSeasons = new Set(days.map(d => d.season));
+  const stats = [season - 1, season].filter(se => haveSeasons.has(se)).map(se => recruitFromDays(days, se, se === season ? asOf : prevAsOf));
   const c = cumulative(ctx);
   const moved = ctx.customers.filter(x => x.movedTo).length, came = ctx.customers.filter(x => x.movedFrom).length;
   return (
     <>
       <h1>{season} 모집 · {program ? `${program.name} 누적 현황` : '전체 누적 현황'}</h1>
       <p className="sub">{program ? `${program.name} 시트로 올린 상담 기록 기준` : '모든 모집반을 합친 기록 기준(같은 고객은 한 번만)'} · {c.range.from ?? '불명'} ~ {c.range.to ?? '불명'} · 날짜 불명 기록 {c.range.undated}건 · 주차별 수치와 섞지 않음</p>
-      <form className="row section" method="get"><label className="f">{season} 모집 기준일<input type="date" name="asof" defaultValue={asOf} /></label>
-        <label className="f">비교할 작년 날짜(비우면 1년 전 같은 날)<input type="date" name="prev" defaultValue={prevAsOf ?? ''} /></label><button className="btn">다시 계산</button>
-        <span className="note">기준일은 처음에 올린 자료의 마지막 날짜({lastData || '없음'})로 잡힙니다.</span></form>
-      <RecruitStatsCard list={stats} scopeName={program?.name ?? '전체'} />
+      {stats.length ? <>
+        <form className="row section" method="get"><label className="f">{season} 모집 기준일<input type="date" name="asof" defaultValue={asOf} /></label>
+          <label className="f">비교할 작년 날짜<input type="date" name="prev" defaultValue={prevAsOf} /></label><button className="btn">다시 계산</button>
+          <span className="note">처음에는 누적통계현황에 숫자가 있는 마지막 날({lastData || '없음'})과 1년 전 같은 날로 계산합니다.</span></form>
+        <RecruitStatsCard list={stats} scopeName="N수반 전체(누적통계현황 기준)" />
+        {program && <p className="note">모집 누적 통계는 누적통계현황의 N수반 전체 숫자입니다(반별 숫자는 없음).</p>}
+      </> : <p className="alert section">모집 누적 통계를 보려면 ‘모집 인원 현황’ 화면에서 누적통계현황 파일(구글 시트에서 내려받은 .html 또는 .xlsx)을 올려 주세요.</p>}
       <div className="grid g5">
         <Kpi label="누적 문의 고객" value={c.customers} />
         <Kpi label="누적 상담 기록" value={c.activities} />

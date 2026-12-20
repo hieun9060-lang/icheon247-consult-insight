@@ -98,3 +98,18 @@ describe('모집 누적 통계(마감보고 누적통계현황 기준)', () => {
     expect(recruitStats(seasonCtx(await loadCtx(T3), 2028), 2028, '2026-11-30').registered).toBe(3);
   });
 });
+
+describe('누적통계현황 올리기(/api/stats)', () => {
+  it('HTML 파일을 읽어 저장한다', async () => {
+    T = await createTeam('누적통계 올리기'); U = await createUser(T, 'cum@test.local', '관리자', 'admin', 'Passw0rd!!');
+    const { POST } = await import('../app/api/stats/route');
+    const { loadRecruitDays } = await import('../lib/server/stats');
+    const html = '<table><tr><td>28학년도 누적통계현황</td></tr><tr>' + ['전화', '방문', '온라인', '등록', '취소', '입소', '퇴소', '제적'].map(x => `<td>${x}</td>`).join('') + '</tr>'
+      + '<tr><td>2026-11-01</td><td>2</td><td>1</td><td>1</td><td>1</td><td></td><td></td><td></td><td></td><td>1</td></tr></table>';
+    const fd = new FormData(); fd.set('file', new File([html], '누적3년.html', { type: 'text/html' }));
+    const j = await (await POST(new Request('http://x/api/stats', { method: 'POST', body: fd }))).json();
+    expect(j.ok).toBe(true);
+    expect(j.recruit).toEqual([{ season: 2028, days: 1 }]);
+    expect((await loadRecruitDays(T))[0]).toMatchObject({ phone: 2, visit: 1, online: 1, registered: 1 });
+  });
+});

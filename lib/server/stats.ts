@@ -1,7 +1,7 @@
 import 'server-only';
 import { db, now, audit, Row } from './db';
 import { listPrograms } from './programs';
-import type { StatRow, StatSheet } from '../engine/stats';
+import type { StatRow, StatSheet, RecruitDay } from '../engine/stats';
 
 /** 인원현황(날짜별 집계) 저장. 같은 모집 연도·모집반·날짜는 새 값으로 바꾼다(직접 시트 값과 전년대비 값은 따로 보관) */
 export async function importStats(teamId: number, userId: number, sheets: StatSheet[], label: string) {
@@ -40,7 +40,7 @@ export async function loadStats(teamId: number): Promise<StatRow[]> {
 }
 
 export async function clearStats(teamId: number, userId: number) {
-  const n = await (await db()).run('DELETE FROM stat_days WHERE team_id = ?', teamId);
+  const n = await (await db()).run('DELETE FROM stat_days WHERE team_id = ?', teamId) + await (await db()).run('DELETE FROM recruit_days WHERE team_id = ?', teamId);
   await audit(teamId, userId, 'stats_clear', { rows: n });
   return n;
 }
@@ -56,4 +56,28 @@ export async function saveStart(teamId: number, userId: number, season: number, 
   await d.run('DELETE FROM program_starts WHERE team_id = ? AND season = ? AND program_id = ?', teamId, season, programId);
   if (date) await d.run('INSERT INTO program_starts (team_id, season, program_id, start_date, updated_at) VALUES (?,?,?,?,?)', teamId, season, programId, date, now());
   await audit(teamId, userId, 'program_start', { season, programId, date });
+}
+
+/** 누적통계현황(일별) 저장: 올린 표에 있는 모집 연도는 통째로 새 값으로 바꾼다 */
+export async function importRecruitDays(teamId: number, userId: number, rows: RecruitDay[], label: string) {
+  const d = await db();
+  const seasons = [...new Set(rows.map(r => r.season))].sort();
+  await d.tx(async t => {
+    for (const se of seasons) {
+      await t.run('DELETE FROM recruit_days WHERE team_id = ? AND season = ?', teamId, se);
+      const rs = rows.filter(r => r.season === se);
+      for (let i = 0; i < rs.length; i += 100) {
+        const b = rs.slice(i, i + 100);
+        await t.run(`INSERT INTO recruit_days (team_id, season, date, phone, visit, online, registered, cancelled, admitted, left_n, expelled, upload_label, updated_at) VALUES ${b.map(() => '(?,?,?,?,?,?,?,?,?,?,?,?,?)').join(',')}`,
+          ...b.flatMap(r => [teamId, r.season, r.date, r.phone, r.visit, r.online, r.registered, r.cancelled, r.admitted, r.left, r.expelled, label, now()]));
+      }
+    }
+    await audit(teamId, userId, 'recruit_days_upload', { label, seasons }, t);
+  });
+  return seasons.map(se => ({ season: se, days: rows.filter(r => r.season === se).length }));
+}
+export async function loadRecruitDays(teamId: number): Promise<RecruitDay[]> {
+  return (await (await db()).all<Row>('SELECT season, date, phone, visit, online, registered, cancelled, admitted, left_n, expelled FROM recruit_days WHERE team_id = ?', teamId))
+    .map(r => ({ season: Number(r.season), date: String(r.date), phone: Number(r.phone), visit: Number(r.visit), online: Number(r.online), registered: Number(r.registered),
+      cancelled: Number(r.cancelled), admitted: Number(r.admitted), left: Number(r.left_n), expelled: Number(r.expelled) }));
 }

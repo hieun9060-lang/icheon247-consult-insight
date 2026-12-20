@@ -135,3 +135,21 @@ describe('마감보고 파일(여러 시트) 읽기', () => {
     expect(c.identKeys.some(k => b.identKeys.includes(k))).toBe(true);
   });
 });
+
+describe('누적통계현황(일별) 읽기', () => {
+  it('HTML 표에서 학년도별 일별 숫자를 읽어 기준일까지 더한다', async () => {
+    const { htmlTableGrid } = await import('../lib/engine/parse');
+    const { parseCumulativeGrid, recruitFromDays, lastRecruitDay } = await import('../lib/engine/stats');
+    const head = '<tr><td>27학년도 누적통계현황</td><td></td><td>28학년도 누적통계현황</td></tr>'
+      + '<tr>' + ['전화', '방문', '온라인', '등록', '취소', '입소', '퇴소', '제적', '', '전화', '방문', '온라인', '등록', '취소', '입소', '퇴소', '제적'].map(x => `<td>${x}</td>`).join('') + '</tr>';
+    const row = (a: string, va: number[], b: string, vb: number[]) => '<tr>' + [a, ...va, b, ...vb].map(x => `<td>${x === 0 ? '' : x}</td>`).join('') + '</tr>';
+    const html = `<table>${head}${row('2025-11-01', [1, 0, 2, 1, 0, 0, 0, 0, 1], '2026-11-01', [2, 1, 1, 1, 0, 0, 0, 0, 1])}${row('2025-11-02', [3, 2, 1, 0, 1, 1, 0, 0, 0], '2026-11-02', [1, 0, 0, 1, 0, 1, 0, 1, 0])}${row('2025-11-03', [5, 0, 0, 2, 0, 0, 1, 0, 0], '2026-11-03', [0, 0, 0, 0, 0, 0, 0, 0, 0])}</table>`;
+    const days = parseCumulativeGrid(htmlTableGrid(html))!;
+    expect(days).toHaveLength(6);
+    expect(lastRecruitDay(days, 2028, '2026-12-31')).toBe('2026-11-02');
+    const a = recruitFromDays(days, 2027, '2025-11-02');
+    expect([a.inquiry, a.visit, a.registered, a.cancelled, a.admitted, a.left, a.expelled, a.enrolled]).toEqual([7, 2, 1, 1, 1, 0, 0, 0]);
+    const b = recruitFromDays(days, 2028, '2026-11-03');
+    expect([b.inquiry, b.registered, b.expelled, b.enrolled]).toEqual([4, 2, 1, 1]);
+  });
+});

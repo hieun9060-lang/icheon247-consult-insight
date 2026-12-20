@@ -147,3 +147,37 @@ export function programByCode<T>(value: string, codes: [string, T][]): T | null 
   if (!dg) return null;
   return codes.find(([c]) => c && (dg === c || dg.startsWith(c)))?.[1] ?? null;
 }
+
+// ---------- 누적통계현황(일별: 전화·방문·온라인·등록·취소·입소·퇴소·제적) ----------
+export type RecruitDay = { season: number; date: string; phone: number; visit: number; online: number; registered: number; cancelled: number; admitted: number; left: number; expelled: number };
+const CUM_KEYS = ['전화', '방문', '온라인', '등록', '취소', '입소', '퇴소', '제적'];
+/** 학년도별 누적통계현황 표(일자 다음에 전화·방문·온라인·등록·취소·입소·퇴소·제적 순서)를 읽는다. 표가 아니면 null */
+export function parseCumulativeGrid(grid: Cell[][]): RecruitDay[] | null {
+  const head = grid.slice(0, 40).some(r => CUM_KEYS.every(k => r.some(c => s(c) === k)));
+  if (!head) return null;
+  const out: RecruitDay[] = [], seen = new Set<string>();
+  for (const r of grid) for (let i = 0; i < r.length; i++) {
+    const x = s(r[i] ?? null);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(x) || seen.has(x)) continue;
+    const v = r.slice(i + 1, i + 9);
+    if (v.length < 8 || !v.every(y => y == null || typeof y === 'number' || /^-?\d*(\.\d+)?$/.test(String(y).trim()))) continue;
+    const n = v.map(y => Math.round(num(y ?? null)));
+    seen.add(x);
+    out.push({ season: seasonOfDate(x), date: x, phone: n[0], visit: n[1], online: n[2], registered: n[3], cancelled: n[4], admitted: n[5], left: n[6], expelled: n[7] });
+  }
+  return out.length ? out : null;
+}
+/** 모집 연도 시작(11/01)부터 asOf 까지 합계. 접수 = 전화 + 온라인(방문은 따로), 재원생 = 등록 − 취소 − 퇴소 − 제적 */
+export function recruitFromDays(days: RecruitDay[], season: number, asOf: string) {
+  const from = seasonStart(season);
+  const t = { inquiry: 0, visit: 0, registered: 0, cancelled: 0, admitted: 0, left: 0, expelled: 0 };
+  for (const d of days) if (d.season === season && d.date >= from && d.date <= asOf) {
+    t.inquiry += d.phone + d.online; t.visit += d.visit; t.registered += d.registered; t.cancelled += d.cancelled; t.admitted += d.admitted; t.left += d.left; t.expelled += d.expelled;
+  }
+  const r = (a: number, b: number) => (b ? a / b : null);
+  return { season, asOf, from, ...t, enrolled: t.registered - t.cancelled - t.left - t.expelled, regRate: r(t.registered, t.inquiry), cancelRate: r(t.cancelled, t.registered), leaveRate: r(t.left, t.admitted) };
+}
+/** 숫자가 있는 마지막 날(asOf 이하) */
+export function lastRecruitDay(days: RecruitDay[], season: number, max: string) {
+  return days.filter(d => d.season === season && d.date <= max && (d.phone || d.visit || d.online || d.registered || d.cancelled || d.admitted || d.left || d.expelled)).reduce((m, d) => (d.date > m ? d.date : m), '');
+}

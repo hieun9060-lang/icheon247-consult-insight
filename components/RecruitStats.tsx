@@ -1,4 +1,5 @@
-import type { RecruitStats } from '../lib/engine/seasons';
+import type { recruitFromDays } from '../lib/engine/stats';
+type RecruitStats = ReturnType<typeof recruitFromDays>;
 
 const pct = (r: number | null) => (r == null ? '—' : `${(r * 100).toFixed(2)}%`);
 /** 마감보고 '누적통계현황'과 같은 기준의 표: 올해(오늘)와 지난 모집 연도의 같은 날 */
@@ -13,18 +14,15 @@ export function RecruitStatsCard({ list, scopeName }: { list: RecruitStats[]; sc
   return (
     <div className="card section">
       <h2>모집 누적 통계 · {scopeName}</h2>
-      <p className="note">마감보고 ‘누적통계현황’과 같은 기준입니다. 모집 연도 시작(11/01)부터 기준일까지이며, 지난 연도는 1년 전 같은 날까지 셉니다.</p>
+      <p className="note">누적통계현황 숫자 그대로입니다. 모집 연도 시작(11/01)부터 기준일까지 더합니다.</p>
       <table className="t">
         <thead><tr><th></th>{list.map(s => <th key={s.season} className="n">{yy(s.season)}학년도 누적<br /><span className="note">{s.from.slice(2).replace(/-/g, '.')} ~ {s.asOf.slice(2).replace(/-/g, '.')}</span></th>)}</tr></thead>
         <tbody>{rows.map(([label, f, hl]) => <tr key={label} style={hl ? { background: 'var(--hl, #fff4dc)' } : undefined}><td>{label}</td>{list.map(s => <td key={s.season} className="n"><b>{f(s)}</b></td>)}</tr>)}</tbody>
       </table>
       <details className="note"><summary>세는 기준</summary>
         <ul>
-          <li>접수: 기간 안에 처음 상담한 고객. 상담 구분이 ‘방문’(직접 찾아온 경우)이면 접수가 아니라 방문으로만 셉니다. 9~10월에 미리 문의한 고객은 접수에 넣지 않습니다.</li>
-          <li>등록: 최신 등록일이 기준일까지인 고객(취소한 고객 포함). 9~10월에 문의하고 11월에 등록해도 들어갑니다.</li>
-          <li>취소: 1~3차 구분 ‘등원전환불’(또는 날짜로 적힌 최초 취소 시점). 퇴소: 그 밖의 퇴소. 제적: 구분 ‘제적’.</li>
-          <li>입소: 입소일이 있는 고객. 재원생 = 등록 − 취소 − 퇴소 − 제적.</li>
-          <li>방문 상담: 방문일이 있고 방문 상담자나 방문 상담 내용이 적힌 고객(설명회 참석만 한 경우 제외).</li>
+          <li>학원 누적통계현황(일별 숫자)을 모집 연도 시작(11/01)부터 기준일까지 더한 값입니다. 상담일지로 다시 세지 않습니다.</li>
+          <li>접수 = 전화 + 온라인(방문은 따로). 재원생 = 등록 − 취소 − 퇴소 − 제적.</li>
         </ul>
       </details>
     </div>
